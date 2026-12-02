@@ -29,6 +29,13 @@ dsh plugin --profile web add /path/to/dsh-plugin-update-manager
 - 检测到新版本时，用 OpenAI 兼容的模型 API 抓取并总结更新说明，显示在对应插件下方。
 - 每行显示更新结果、是否需要重启，以及失败原因。
 
+## 兼容性
+
+- `Compatible with: dsh 0.2.3`
+- `package.json` 声明 `engines.dsh: ^0.2.3-alpha.3`，不满足该范围的宿主会拒绝安装或启动本组合包。
+- 已在 dsh 0.2.3-alpha.3 的 Web profile 上验证。
+- 它通过 `pluginManager` Remote 注册 `plugins.tab` 页签，因此需要带 `@deepseek-ai/dsh-web-app` 的 Web 组合。
+
 ## 更新摘要
 
 摘要可选，在页签内配置：
@@ -38,6 +45,14 @@ dsh plugin --profile web add /path/to/dsh-plugin-update-manager
 - **测试**可先验证配置是否有效；自定义密钥随时可清除。
 
 密钥不会离开 Host：界面只显示掩码预览和来源。
+
+## 安全与隐私
+
+- 仓库中不含任何密钥；摘要用的 API Key 存放在 Host 凭据服务里，页面只能看到掩码预览与来源。
+- 自定义端点必须是 `https:` 且不能指向回环或内网地址；`http:` 会被拒绝，因为 Bearer 密钥会以明文经过网络。
+- 从 npm 与 GitHub 取得的发布说明只会发送到你自己配置的端点。
+- Host 只把非密钥设置（`enabled`、`baseUrl`、`model`、`apiKeyRef`）写入 profile 目录的 `dsh-update-manager.json`，不删除任何文件。
+- 所有路由仅限 owner，响应 `no-store`，请求有上限（注册表/GitHub 15 秒、模型 60 秒、大小限制）。
 
 ## 范围与限制
 

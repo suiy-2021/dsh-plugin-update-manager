@@ -29,6 +29,13 @@ After the install, **Plugin updates** appears as a tab on the **Plugins** page.
 - When a newer version exists, an OpenAI-compatible model API fetches and summarizes its release notes and shows the summary under that plugin.
 - Each row reports its outcome, whether dsh needs a restart, and why a failure happened.
 
+## Compatibility
+
+- `Compatible with: dsh 0.2.3`
+- `package.json` declares `engines.dsh: ^0.2.3-alpha.3`; a host outside that range refuses to install or start this bundle.
+- Verified against dsh 0.2.3-alpha.3 with the Web profile.
+- It contributes a `plugins.tab` entry through the `pluginManager` Remote, so it needs a Web composition such as `@deepseek-ai/dsh-web-app`.
+
 ## Release summaries
 
 Summaries are optional and configured inside the tab:
@@ -38,6 +45,14 @@ Summaries are optional and configured inside the tab:
 - **Test** verifies the settings before you rely on them, and a custom key can be cleared at any time.
 
 The key never leaves the Host: only a masked preview and its source are shown.
+
+## Security and privacy
+
+- No secret is stored in this repository. The summarizer key lives in the Host credential store and is never returned to the page, only a masked preview and its source.
+- The custom endpoint must be `https:` and must not point at a loopback or private address. A plain `http:` endpoint is rejected because the bearer key would cross the wire in clear text.
+- Release-note text fetched from npm and GitHub is sent only to the endpoint you configure.
+- The Host writes only non-secret settings (`enabled`, `baseUrl`, `model`, `apiKeyRef`) to `dsh-update-manager.json` in the profile directory and deletes no files.
+- Every route is owner-only, responses are `no-store`, and requests are bounded (15 s registry/GitHub fetches, 60 s model calls, size caps).
 
 ## Scope and limits
 

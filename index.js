@@ -158,8 +158,8 @@ async function answerTest(request, ctx, defaults) {
     } catch {
       return json(200, { ok: false, code: 'bad-base-url', message: 'API 地址必须是合法的 http(s) URL' })
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return json(200, { ok: false, code: 'bad-base-url', message: 'API 地址只支持 http(s)' })
+    if (parsed.protocol !== 'https:') {
+      return json(200, { ok: false, code: 'bad-base-url', message: 'API 地址必须使用 https，密钥不会通过明文传输' })
     }
     if (isPrivateEndpoint(candidate)) {
       return json(200, { ok: false, code: 'private-endpoint', message: 'API 地址不能指向回环或内网地址' })
@@ -222,8 +222,8 @@ async function answerConfig(request, ctx, defaults) {
     } catch {
       return json(400, { ok: false, code: 'bad-base-url', message: 'API 地址必须是合法的 http(s) URL' })
     }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return json(400, { ok: false, code: 'bad-base-url', message: 'API 地址只支持 http(s)' })
+    if (parsed.protocol !== 'https:') {
+      return json(400, { ok: false, code: 'bad-base-url', message: 'API 地址必须使用 https，密钥不会通过明文传输' })
     }
     if (isPrivateEndpoint(candidate)) {
       return json(400, { ok: false, code: 'private-endpoint', message: 'API 地址不能指向回环或内网地址' })
@@ -299,7 +299,8 @@ async function readSettings(ctx, defaults) {
     let safeBase = base.baseUrl
     try {
       const url = new URL(storedBase)
-      const usable = (url.protocol === 'https:' || url.protocol === 'http:') && !isPrivateEndpoint(storedBase)
+      // Only an https: endpoint keeps the bearer key off the wire in clear text; a saved http: URL falls back to the row default.
+      const usable = url.protocol === 'https:' && !isPrivateEndpoint(storedBase)
       if (usable) {
         safeBase = storedBase
       } else if (storedBase !== '' && !warnedBaseUrls.has(storedBase)) {
@@ -348,6 +349,7 @@ function isDeepseekEndpoint(baseUrl) {
 /**
  * Whether a saved API base URL points at a loopback or private address, which the Host refuses to call. IPv4 and IPv6
  * literals (including IPv4-mapped forms) are covered; a hostname is judged by name only, never by prefix.
+ * This is a literal check: a public hostname that later resolves to a private address (DNS rebinding) is not detected.
  */
 function isPrivateEndpoint(baseUrl) {
   let url
