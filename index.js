@@ -738,4 +738,4 @@ function messageOf(error) {
 }
 
 /** Pure helpers exported for the Host unit tests. */
-export { changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isVersion, keyFingerprint, readJsonBody, versionOfTag }
+export { changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isUsableBaseUrl, isVersion, keyFingerprint, readJsonBody, versionOfTag }

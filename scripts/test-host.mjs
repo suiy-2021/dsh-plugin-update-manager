@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isVersion,
+  changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isUsableBaseUrl, isVersion,
   keyFingerprint, readJsonBody, versionOfTag,
 } from '../index.js'
 
@@ -62,6 +62,15 @@ test('isPrivateEndpoint covers loopback, private ranges, and IPv6 literals', () 
   ]) {
     assert.equal(isPrivateEndpoint(url), false, url)
   }
+})
+
+test('isUsableBaseUrl accepts only https on public hosts', () => {
+  assert.equal(isUsableBaseUrl('https://api.deepseek.com/v1'), true)
+  assert.equal(isUsableBaseUrl('https://api.example.com/v1'), true)
+  assert.equal(isUsableBaseUrl('http://api.example.com/v1'), false)
+  assert.equal(isUsableBaseUrl('https://127.0.0.1/v1'), false)
+  assert.equal(isUsableBaseUrl('https://[::1]/v1'), false)
+  assert.equal(isUsableBaseUrl('not a url'), false)
 })
 
 test('chatEndpoint normalises the configured base URL', () => {
