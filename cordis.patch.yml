@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-plugin-update-manager
+      name: dsh-plugin-update-manager

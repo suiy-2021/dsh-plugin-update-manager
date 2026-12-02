@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Plugin update manager",
+    "description": "Adds a Plugin updates tab to the Plugins page: it lists every third-party plugin installed from an npm registry, checks each for a newer version, and lets you tick individual plugins or select all, then update all of them or only the selected ones. When a newer version is found, a model API fetches and summarizes its release notes under the plugin (the environment's DEEPSEEK_API_KEY by default; a custom endpoint and key can be set in the tab and cleared at any time), and each row reports its outcome, whether a restart is needed, and why a failure happened. It covers registry installs only; official bundles shipped with dsh and plugins installed from Git, a local directory, or an archive are out of scope, and build scripts blocked by pnpm have to be allowed explicitly before the retry.",
+    "detail": "docs/DETAIL.md"
+  }
+}

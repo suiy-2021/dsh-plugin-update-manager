@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f5f7ff"/>
+      <stop offset="1" stop-color="#eef2ff"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b7cff"/>
+      <stop offset="1" stop-color="#2a3bb5"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="576" height="236" rx="16" fill="url(#panel)" stroke="#dfe5ff"/>
+  <g>
+    <rect x="56" y="56" width="240" height="40" rx="10" fill="#ffffff" stroke="#e2e7f5"/>
+    <circle cx="76" cy="76" r="7" fill="#5b7cff"/>
+    <rect x="92" y="66" width="120" height="7" rx="3.5" fill="#c9d2ea"/>
+    <rect x="92" y="79" width="72" height="6" rx="3" fill="#e2e7f5"/>
+    <rect x="240" y="66" width="44" height="16" rx="8" fill="#e8edff"/>
+
+    <rect x="56" y="104" width="240" height="40" rx="10" fill="#ffffff" stroke="#e2e7f5"/>
+    <circle cx="76" cy="124" r="7" fill="#8f7bff"/>
+    <rect x="92" y="114" width="104" height="7" rx="3.5" fill="#c9d2ea"/>
+    <rect x="92" y="127" width="88" height="6" rx="3" fill="#e2e7f5"/>
+    <rect x="240" y="114" width="44" height="16" rx="8" fill="#e8edff"/>
+
+    <rect x="56" y="152" width="240" height="40" rx="10" fill="#ffffff" stroke="#e2e7f5"/>
+    <circle cx="76" cy="172" r="7" fill="#43b78a"/>
+    <rect x="92" y="162" width="136" height="7" rx="3.5" fill="#c9d2ea"/>
+    <rect x="92" y="175" width="64" height="6" rx="3" fill="#e2e7f5"/>
+    <rect x="240" y="162" width="44" height="16" rx="8" fill="#e8edff"/>
+
+    <rect x="56" y="200" width="240" height="40" rx="10" fill="#ffffff" stroke="#e2e7f5"/>
+    <circle cx="76" cy="220" r="7" fill="#f0a33c"/>
+    <rect x="92" y="210" width="96" height="7" rx="3.5" fill="#c9d2ea"/>
+    <rect x="92" y="223" width="80" height="6" rx="3" fill="#e2e7f5"/>
+    <rect x="240" y="210" width="44" height="16" rx="8" fill="#e8edff"/>
+  </g>
+  <g stroke="url(#accent)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M330 140a24 24 0 0 1 40.5-15.5"/>
+    <path d="M382 166a24 24 0 0 1-40.5 15.5"/>
+    <path d="M376 110v16h-16"/>
+    <path d="M336 196v-16h16"/>
+  </g>
+  <g>
+    <rect x="416" y="56" width="168" height="40" rx="10" fill="#ffffff" stroke="#e2e7f5"/>
+    <rect x="434" y="68" width="100" height="7" rx="3.5" fill="#b9e5cf"/>
+    <circle cx="554" cy="76" r="9" fill="#43b78a"/>
+    <path d="M550 76.5l3 3 5.5-6" stroke="#ffffff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="416" y="104" width="168" height="40" rx="10" fill="#ffffff" stroke="#e2e7f5"/>
+    <rect x="434" y="116" width="84" height="7" rx="3.5" fill="#b9e5cf"/>
+    <circle cx="554" cy="124" r="9" fill="#43b78a"/>
+    <path d="M550 124.5l3 3 5.5-6" stroke="#ffffff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <rect x="416" y="168" width="168" height="72" rx="12" fill="#ffffff" stroke="#dfe5ff"/>
+    <rect x="434" y="186" width="132" height="8" rx="4" fill="#e8edff"/>
+    <rect x="434" y="186" width="96" height="8" rx="4" fill="url(#accent)"/>
+    <rect x="434" y="208" width="72" height="7" rx="3.5" fill="#c9d2ea"/>
+    <rect x="434" y="221" width="52" height="7" rx="3.5" fill="#e2e7f5"/>
+  </g>
+</svg>
