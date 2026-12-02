@@ -40,7 +40,7 @@ After the install, **Plugin updates** appears as a tab on the **Plugins** page.
 
 Summaries are optional and configured inside the tab:
 
-- Endpoint, model, and API key of any OpenAI-compatible API.
+- Endpoint, model, and API key of any HTTPS OpenAI-compatible API; loopback and private addresses are rejected.
 - Without a custom key, the environment's `DEEPSEEK_API_KEY` is used for `https://api.deepseek.com` only.
 - **Test** verifies the settings before you rely on them, and a custom key can be cleared at any time.
 

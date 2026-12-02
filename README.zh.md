@@ -40,7 +40,7 @@ dsh plugin --profile web add /path/to/dsh-plugin-update-manager
 
 摘要可选，在页签内配置：
 
-- 任意 OpenAI 兼容 API 的端点、模型和 API Key。
+- 任意 HTTPS OpenAI 兼容 API 的端点、模型和 API Key；回环与内网地址会被拒绝。
 - 不填自定义密钥时，仅对 `https://api.deepseek.com` 使用环境变量 `DEEPSEEK_API_KEY`。
 - **测试**可先验证配置是否有效；自定义密钥随时可清除。
 

@@ -122,6 +122,9 @@ async function answerSummary(request, ctx, defaults) {
   }
   const settings = await readSettings(ctx, defaults)
   if (!settings.enabled) return json(200, { ok: false, code: 'disabled', message: '摘要功能未开启' })
+  if (settings.unsafeBaseUrl !== undefined) {
+    return json(200, { ok: false, code: 'unsafe-base-url', message: '已保存的 API 地址只支持 https 且不能是回环或内网地址，请重新配置' })
+  }
   const info = await keyInfo(ctx, settings)
   if (info === undefined) return json(200, { ok: false, code: 'no-key', message: '未配置摘要模型的 API Key' })
   const cacheKey = `${settings.baseUrl}|${settings.model}|${settings.apiKeyRef}|${keyFingerprint(info.value)}|${name}@${from}->${to}`
@@ -156,7 +159,7 @@ async function answerTest(request, ctx, defaults) {
     try {
       parsed = new URL(candidate)
     } catch {
-      return json(200, { ok: false, code: 'bad-base-url', message: 'API 地址必须是合法的 http(s) URL' })
+      return json(200, { ok: false, code: 'bad-base-url', message: 'API 地址必须是合法的 https URL' })
     }
     if (parsed.protocol !== 'https:') {
       return json(200, { ok: false, code: 'bad-base-url', message: 'API 地址必须使用 https，密钥不会通过明文传输' })
@@ -165,6 +168,10 @@ async function answerTest(request, ctx, defaults) {
       return json(200, { ok: false, code: 'private-endpoint', message: 'API 地址不能指向回环或内网地址' })
     }
     settings.baseUrl = candidate
+    settings.unsafeBaseUrl = undefined
+  }
+  if (settings.unsafeBaseUrl !== undefined) {
+    return json(200, { ok: false, code: 'unsafe-base-url', message: '已保存的 API 地址只支持 https 且不能是回环或内网地址，请重新配置' })
   }
   if (typeof body?.model === 'string' && body.model.trim() !== '') settings.model = body.model.trim()
   const draftKey = typeof body?.apiKey === 'string' && body.apiKey.trim() !== '' ? body.apiKey.trim() : undefined
@@ -210,6 +217,7 @@ async function answerConfig(request, ctx, defaults) {
       keyMasked: preview ? preview.masked : undefined,
       keySource: preview ? preview.source : undefined,
       keyOwn: preview ? preview.own : false,
+      warning: settings.unsafeBaseUrl ? 'saved-base-url-rejected' : undefined,
       persistence: filePath(ctx) === undefined ? 'memory' : 'file',
     })
   }
@@ -220,7 +228,7 @@ async function answerConfig(request, ctx, defaults) {
     try {
       parsed = new URL(candidate)
     } catch {
-      return json(400, { ok: false, code: 'bad-base-url', message: 'API 地址必须是合法的 http(s) URL' })
+      return json(400, { ok: false, code: 'bad-base-url', message: 'API 地址必须是合法的 https URL' })
     }
     if (parsed.protocol !== 'https:') {
       return json(400, { ok: false, code: 'bad-base-url', message: 'API 地址必须使用 https，密钥不会通过明文传输' })
@@ -229,6 +237,7 @@ async function answerConfig(request, ctx, defaults) {
       return json(400, { ok: false, code: 'private-endpoint', message: 'API 地址不能指向回环或内网地址' })
     }
     settings.baseUrl = candidate
+    settings.unsafeBaseUrl = undefined
   }
   if (typeof body?.model === 'string' && body.model.trim() !== '') settings.model = body.model.trim()
   let clearedOwn
@@ -268,6 +277,7 @@ async function answerConfig(request, ctx, defaults) {
     keySource: preview ? preview.source : undefined,
     keyOwn: preview ? preview.own : false,
     cleared: clearedOwn === true,
+    warning: settings.unsafeBaseUrl ? 'saved-base-url-rejected' : undefined,
     persistence: filePath(ctx) === undefined ? 'memory' : 'file',
   })
 }
@@ -288,7 +298,11 @@ function filePath(ctx) {
   return dir === undefined ? undefined : join(dir, 'dsh-update-manager.json')
 }
 
-/** Read the saved settings, falling back to the row config defaults. */
+/**
+ * Read the saved settings, falling back to the row config defaults.
+ * An unusable saved endpoint is reported through `unsafeBaseUrl` and kept as the current value: switching it silently
+ * would send a key saved for one endpoint to another one the person never chose.
+ */
 async function readSettings(ctx, defaults) {
   const base = { enabled: Boolean(defaults.enabled), baseUrl: String(defaults.baseUrl), model: String(defaults.model), apiKeyRef: String(defaults.apiKeyRef) }
   const file = filePath(ctx)
@@ -296,29 +310,32 @@ async function readSettings(ctx, defaults) {
   try {
     const parsed = JSON.parse(await readFile(file, 'utf8'))
     const storedBase = typeof parsed.baseUrl === 'string' ? parsed.baseUrl : ''
-    let safeBase = base.baseUrl
-    try {
-      const url = new URL(storedBase)
-      // Only an https: endpoint keeps the bearer key off the wire in clear text; a saved http: URL falls back to the row default.
-      const usable = url.protocol === 'https:' && !isPrivateEndpoint(storedBase)
-      if (usable) {
-        safeBase = storedBase
-      } else if (storedBase !== '' && !warnedBaseUrls.has(storedBase)) {
-        warnedBaseUrls.add(storedBase)
-        if (warnedBaseUrls.size > 50) warnedBaseUrls.delete(warnedBaseUrls.values().next().value)
-        console.warn(`[dsh-plugin-update-manager] ignoring unusable saved base URL: ${storedBase}`)
-      }
-    } catch {
-      // an unreadable saved URL falls back to the row default
-    }
-    return {
+    const stored = {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : base.enabled,
-      baseUrl: safeBase,
+      baseUrl: base.baseUrl,
       model: typeof parsed.model === 'string' && parsed.model !== '' ? parsed.model : base.model,
       apiKeyRef: typeof parsed.apiKeyRef === 'string' && parsed.apiKeyRef !== '' ? parsed.apiKeyRef : base.apiKeyRef,
     }
+    if (storedBase === '') return stored
+    if (isUsableBaseUrl(storedBase)) return { ...stored, baseUrl: storedBase }
+    if (!warnedBaseUrls.has(storedBase)) {
+      warnedBaseUrls.add(storedBase)
+      if (warnedBaseUrls.size > 50) warnedBaseUrls.delete(warnedBaseUrls.values().next().value)
+      console.warn(`[dsh-plugin-update-manager] saved base URL is not usable: ${storedBase}`)
+    }
+    return { ...stored, baseUrl: storedBase, unsafeBaseUrl: storedBase }
   } catch {
     return base
+  }
+}
+
+/** Whether a base URL may receive the stored key: https only, never a loopback or private address. */
+function isUsableBaseUrl(value) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !isPrivateEndpoint(value)
+  } catch {
+    return false
   }
 }
 
@@ -340,7 +357,8 @@ async function writeSettings(ctx, settings) {
 /** Whether a configured base URL belongs to the DeepSeek official API, whose key may back the default endpoint. */
 function isDeepseekEndpoint(baseUrl) {
   try {
-    return new URL(baseUrl).hostname === 'api.deepseek.com'
+    const url = new URL(baseUrl)
+    return url.protocol === 'https:' && url.hostname === 'api.deepseek.com'
   } catch {
     return false
   }

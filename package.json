@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-update-manager",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Check every plugin installed in the current dsh profile for newer releases and update the selected ones in one pass",
   "keywords": [
@@ -8,6 +8,14 @@
     "deepseek-harness"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/suiy-2021/dsh-plugin-update-manager.git"
+  },
+  "homepage": "https://github.com/suiy-2021/dsh-plugin-update-manager#readme",
+  "bugs": {
+    "url": "https://github.com/suiy-2021/dsh-plugin-update-manager/issues"
+  },
   "main": "index.js",
   "exports": {
     ".": "./index.js",
@@ -23,7 +31,8 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "scripts"
+    "scripts",
+    "README.zh.md"
   ],
   "dsh": {
     "bundle": {

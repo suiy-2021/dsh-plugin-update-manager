@@ -160,6 +160,7 @@ window.__ModuleLoader__.load({
       settingsKeySet: '已保存：{masked}（留空保持不变）',
       settingsKeySaved: '已配置',
       settingsSavedHint: '当前保存：{baseUrl} · {model} · {key}',
+      settingsBaseRejected: '已保存的 API 地址不再被允许（仅支持 https 且不能是回环或内网地址），请重新填写并保存。',
       settingsDirty: '有未保存的修改',
       settingsEmptyHint: 'API 地址与模型留空表示保持原值；清除已保存的密钥请用「清除密钥」。',
       keyReady: '密钥已配置',
@@ -252,6 +253,7 @@ window.__ModuleLoader__.load({
       settingsKeySet: 'Saved: {masked} (leave blank to keep it)',
       settingsKeySaved: 'configured',
       settingsSavedHint: 'Saved now: {baseUrl} · {model} · {key}',
+      settingsBaseRejected: 'The saved API URL is no longer allowed (https only, no loopback or private address). Enter a new one and save.',
       settingsDirty: 'Unsaved changes',
       settingsEmptyHint: 'A blank API URL or model keeps the saved value; use Clear key to remove a stored key.',
       keyReady: 'key configured',
@@ -469,6 +471,9 @@ window.__ModuleLoader__.load({
             model: config.model || '-',
             key: config.hasKey ? t('keyReadyWithSource', { source: sourceLabel(t, config.keySource) }) : t('keyMissing'),
           }))
+          : null,
+        config && config.warning === 'saved-base-url-rejected'
+          ? h('p', { style: css.warn, role: 'alert' }, t('settingsBaseRejected'))
           : null,
         dirty ? h('p', { style: css.warn, role: 'status' }, t('settingsDirty')) : null,
         h('label', { style: css.selectAll },
