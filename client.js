@@ -38,6 +38,14 @@ window.__ModuleLoader__.load({
     /** This bundle's own package name: updating it would replace these very files, so it stays out of the queue. */
     const SELF = 'dsh-plugin-update-manager'
 
+    /** How many version checks run at once: each is an npm registry round trip and Host-side lookups already fan out,
+     *  so a moderate overlap avoids pnpm subprocess spikes. */
+    const CHECK_CONCURRENCY = 4
+
+    /** Version lists stay fresh for this long, so a post-update refresh does not re-query every package. */
+    const VERSION_CACHE_TTL_MS = 60 * 1000
+    const versionCache = new Map()
+
     /* ------------------------------------------------------------------ store */
 
     /** A minimal external store: `get` reads it, `subscribe` keeps a component current, `set` publishes the next state. */
@@ -584,7 +592,7 @@ window.__ModuleLoader__.load({
               type: 'button',
               style: { ...css.button, ...(Boolean(busy) || state.phase !== 'ready' ? css.disabled : {}) },
               disabled: Boolean(busy) || state.phase !== 'ready',
-              onClick: () => { actions.refresh() },
+              onClick: () => { actions.refresh(true) },
             }, t('check')),
             h('button', {
               type: 'button',
@@ -746,24 +754,33 @@ window.__ModuleLoader__.load({
       }
 
       /**
-       * Ask the Host for newer versions of every row, one package at a time. A bundle installed from a local directory,
-       * Git, or an archive answers `not-updatable`; a registry that cannot be reached is a failed check, not "up to date".
+       * Ask the Host for newer versions of every row, `CHECK_CONCURRENCY` at a time. A bundle installed from a local
+       * directory, Git, or an archive answers `not-updatable`; a registry that cannot be reached is a failed check,
+       * not "up to date".
        */
-      async function check() {
+      async function check(force = false) {
         const run = ++generation
         summaryGeneration += 1
         store.set({ ...store.get(), phase: 'checking', checkedAt: undefined, rows: store.get().rows.map(row => ({ ...row, summary: undefined, candidate: undefined })) })
-        for (const row of store.get().rows) {
-          if (run !== generation) return
+        const rows = store.get().rows.slice()
+        let cursor = 0
+        const checkOne = async (row) => {
           try {
-            const answer = await ctx.remote.pluginManager.listVersions(row.name, {})
+            const cached = force ? undefined : versionCache.get(row.name)
+            let answer
+            if (cached !== undefined && cached.at + VERSION_CACHE_TTL_MS > Date.now()) {
+              answer = cached.answer
+            } else {
+              answer = await ctx.remote.pluginManager.listVersions(row.name, {})
+              if (run === generation && answer && answer.ok) versionCache.set(row.name, { answer, at: Date.now() })
+            }
             if (run !== generation) return
             if (!answer || !answer.ok) {
               patchRow(row.name, {
                 list: undefined, candidate: undefined,
                 check: { state: 'failed', detail: messageOf(answer && answer.error) },
               })
-              continue
+              return
             }
             const list = answer.value
             if (!list || list.status === 'refused') {
@@ -775,7 +792,7 @@ window.__ModuleLoader__.load({
                   check: { state: 'failed', detail: list && list.reason ? String(list.reason) : refusalText(list, t) },
                 })
               }
-              continue
+              return
             }
             patchRow(row.name, { list, candidate: updateCandidate(list), check: { state: 'ok' } })
           } catch (error) {
@@ -783,6 +800,13 @@ window.__ModuleLoader__.load({
             patchRow(row.name, { list: undefined, candidate: undefined, check: { state: 'failed', detail: messageOf(error) } })
           }
         }
+        const worker = async () => {
+          while (cursor < rows.length) {
+            if (run !== generation) return
+            await checkOne(rows[cursor++])
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, rows.length) }, worker))
         if (run === generation) {
           store.set({ ...store.get(), phase: 'ready', checkedAt: Date.now() })
           runSummaries().catch(() => {})
@@ -805,6 +829,7 @@ window.__ModuleLoader__.load({
           patchRow(row.name, { updating: true })
           const result = await runUpdate(row, row.candidate.version)
           patchRow(row.name, { updating: false, result })
+          versionCache.delete(row.name)
         }
         store.set({ ...store.get(), running: null })
         await refresh()
@@ -852,6 +877,7 @@ window.__ModuleLoader__.load({
         store.set({ ...store.get(), running: { name: row.name, index: 1, total: 1 } })
         const result = await runUpdate(row, target.version, builds)
         patchRow(row.name, { result, updating: false })
+        versionCache.delete(row.name)
         store.set({ ...store.get(), running: null })
         await refresh()
       }
@@ -1114,10 +1140,10 @@ window.__ModuleLoader__.load({
         loadConfig().then(() => { runSummaries().catch(() => {}) }).catch(() => {})
       }
 
-      /** Read the profile list, then ask every registry row for newer versions. */
-      async function refresh() {
+      /** Read the profile list, then ask every registry row for newer versions; `force` bypasses the short cache. */
+      async function refresh(force = false) {
         await load()
-        if (store.get().phase === 'ready') await check()
+        if (store.get().phase === 'ready') await check(force)
       }
 
       /** Start over after a connection reset, whose store was cleared. */
