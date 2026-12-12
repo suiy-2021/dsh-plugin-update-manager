@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-update-manager",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "description": "Check every plugin installed in the current dsh profile for newer releases and update the selected ones in one pass",
   "keywords": [

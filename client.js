@@ -720,7 +720,7 @@ window.__ModuleLoader__.load({
             store.set({ ...store.get(), phase: 'unavailable', rows: [] })
             return
           }
-          bundles = unwrap(await ctx.remote.pluginManager.listBundles())
+          bundles = unwrap(await ctx.remote.pluginManager.listBundles({}))
         } catch (error) {
           store.set({ ...store.get(), phase: 'error', error: messageOf(error) })
           return
