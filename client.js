@@ -46,6 +46,9 @@ window.__ModuleLoader__.load({
     const VERSION_CACHE_TTL_MS = 60 * 1000
     const versionCache = new Map()
 
+    /** Whether this host's `listBundles` takes an options argument: unknown until the first call probes both forms. */
+    let listBundlesTakesOptions
+
     /* ------------------------------------------------------------------ store */
 
     /** A minimal external store: `get` reads it, `subscribe` keeps a component current, `set` publishes the next state. */
@@ -718,6 +721,26 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /**
+       * List bundles through the pluginManager Remote. 0.3.0 added an options argument its wire arity check counts,
+       * while 0.2.x expects none; try the newer form first and fall back to the older one.
+       */
+      async function listBundlesCompat() {
+        if (listBundlesTakesOptions === true) return await ctx.remote.pluginManager.listBundles({})
+        if (listBundlesTakesOptions === false) return await ctx.remote.pluginManager.listBundles()
+        try {
+          const answer = await ctx.remote.pluginManager.listBundles({})
+          listBundlesTakesOptions = true
+          return answer
+        } catch (error) {
+          if (messageOf(error).includes('expected 0 argument')) {
+            listBundlesTakesOptions = false
+            return await ctx.remote.pluginManager.listBundles()
+          }
+          throw error
+        }
+      }
+
       /** Read the profile's bundles: the registry-installed ones to update, and the rest of the third-party list. */
       async function load() {
         store.set({ ...store.get(), phase: 'loading', error: undefined })
@@ -728,7 +751,7 @@ window.__ModuleLoader__.load({
             store.set({ ...store.get(), phase: 'unavailable', rows: [] })
             return
           }
-          bundles = unwrap(await ctx.remote.pluginManager.listBundles({}))
+          bundles = unwrap(await listBundlesCompat())
         } catch (error) {
           store.set({ ...store.get(), phase: 'error', error: messageOf(error) })
           return
