@@ -2,7 +2,7 @@
 
 检查当前 dsh profile 中从 npm 注册表安装的每个插件是否有新版本，并一次性更新所选插件；检测到新版本时还会抓取并总结更新说明。
 
-**Compatible with: dsh 0.2.3**
+**Compatible with: dsh 0.2.3 / 0.3.0-rc.1**
 
 [English](README.md)
 
@@ -31,9 +31,10 @@ dsh plugin --profile web add /path/to/dsh-plugin-update-manager
 
 ## 兼容性
 
-- `Compatible with: dsh 0.2.3`
-- `package.json` 声明 `engines.dsh: ^0.2.3-alpha.3`，不满足该范围的宿主会拒绝安装或启动本组合包。
-- 已在 dsh 0.2.3-alpha.3 的 Web profile 上验证。
+- `Compatible with: dsh 0.2.3 / 0.3.0-rc.1`
+- `package.json` 声明 `engines.dsh: ^0.2.3-alpha.3 || ^0.3.0-rc.1`，不满足该范围的宿主会拒绝安装或启动本组合包。
+- 已在 dsh 0.2.3-alpha.4 的 Web profile 上验证；0.3.0-rc.1 的 surface 已对照其发布的包核对，尚未在运行时实测。
+- dsh 0.3.0-alpha.x 与 0.3.0-beta.x 不在该范围内；请升级到 0.3.0-rc.1 或 0.3.x 正式版后再安装本组合包。
 - 它通过 `pluginManager` Remote 注册 `plugins.tab` 页签，因此需要带 `@deepseek-ai/dsh-web-app` 的 Web 组合。
 
 ## 更新摘要

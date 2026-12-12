@@ -2,7 +2,7 @@
 
 Checks every plugin installed from an npm registry in the current dsh profile and updates the selected ones in one pass, with summarized release notes for each newer version.
 
-**Compatible with: dsh 0.2.3**
+**Compatible with: dsh 0.2.3 / 0.3.0-rc.1**
 
 [中文说明](README.zh.md)
 
@@ -31,9 +31,10 @@ After the install, **Plugin updates** appears as a tab on the **Plugins** page.
 
 ## Compatibility
 
-- `Compatible with: dsh 0.2.3`
-- `package.json` declares `engines.dsh: ^0.2.3-alpha.3`; a host outside that range refuses to install or start this bundle.
-- Verified against dsh 0.2.3-alpha.3 with the Web profile.
+- `Compatible with: dsh 0.2.3 / 0.3.0-rc.1`
+- `package.json` declares `engines.dsh: ^0.2.3-alpha.3 || ^0.3.0-rc.1`; a host outside that range refuses to install or start this bundle.
+- Verified against dsh 0.2.3-alpha.4 with the Web profile; the 0.3.0-rc.1 surface was checked against its published packages (no runtime run yet).
+- dsh 0.3.0-alpha.x and 0.3.0-beta.x are outside this range; upgrade to 0.3.0-rc.1 or a 0.3.x release to install this bundle.
 - It contributes a `plugins.tab` entry through the `pluginManager` Remote, so it needs a Web composition such as `@deepseek-ai/dsh-web-app`.
 
 ## Release summaries
