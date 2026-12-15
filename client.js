@@ -19,6 +19,13 @@ window.__ModuleLoader__.load({
     const SUMMARY_ROUTE = 'api/plugin-update-manager/summary'
     const CONFIG_ROUTE = 'api/plugin-update-manager/config'
     const TEST_ROUTE = 'api/plugin-update-manager/test'
+    const EXPORT_ROUTE = 'api/plugin-update-manager/export'
+    const IMPORT_ROUTE = 'api/plugin-update-manager/import'
+    const IMPORT_CONFIG_ROUTE = 'api/plugin-update-manager/import-config'
+    const IMPORT_CLEANUP_ROUTE = 'api/plugin-update-manager/import-cleanup'
+
+    /** Mirrors the Host's upload cap so an oversized file fails before it is sent. */
+    const MAX_IMPORT_BYTES = 160 * 1024 * 1024
 
     /**
      * Call a Host route: resolve it against the page first (so a sub-path deployment keeps its prefix), then retry
@@ -33,6 +40,24 @@ window.__ModuleLoader__.load({
       const origin = new URL(target, new URL('/', document.baseURI))
       if (origin.href === relative.href) return response
       return fetch(origin, init)
+    }
+
+    /**
+     * Call a Host route that answers with a binary body. The JSON helper above treats a non-JSON 200 as a sub-path
+     * miss, which would download an export twice; here only 404, 405, or an HTML fallback retries the site root.
+     */
+    async function hostFetchDownload(target, init) {
+      const relative = new URL(target, document.baseURI)
+      let response = await fetch(relative, init)
+      const type = response.headers.get('content-type') ?? ''
+      if (response.status === 404 || response.status === 405 || type.includes('text/html')) {
+        const origin = new URL(target, new URL('/', document.baseURI))
+        if (origin.href !== relative.href) {
+          const retried = await fetch(origin, init)
+          if (retried.status !== 404 && retried.status !== 405) response = retried
+        }
+      }
+      return response
     }
 
     /** This bundle's own package name: updating it would replace these very files, so it stays out of the queue. */
@@ -102,6 +127,44 @@ window.__ModuleLoader__.load({
         && version.deprecated === undefined && !version.prerelease)
     }
 
+    /**
+     * Whether an archive's recorded source can be installed reproducibly: the plugin's own registry spec at this exact
+     * version, or a Git spec pinned to a full commit. Anything else uses the package files bundled in the archive.
+     */
+    function trustedImportSource(name, version, source) {
+      const value = typeof source === 'string' ? source.trim() : ''
+      if (value === '' || value.length > 2048 || /[\u0000-\u001f\u007f\s]/u.test(value)) return undefined
+      if (value.startsWith(`${name}@`) && value.slice(name.length + 1) === version) return value
+      const hash = value.lastIndexOf('#')
+      if (hash <= 0) return undefined
+      const before = value.slice(0, hash)
+      const parts = value.slice(hash + 1).split('&')
+      if (parts.filter(part => !part.startsWith('path:')).length !== 1) return undefined
+      const pathParts = parts.filter(part => part.startsWith('path:'))
+      if (pathParts.length > 1) return undefined
+      if (pathParts.length === 1) {
+        const subpath = pathParts[0].slice('path:'.length).replace(/\/+$/u, '')
+        if (subpath === '' || /[\u0000-\u001f\u007f\\]/u.test(subpath) || subpath.startsWith('/') || /^[A-Za-z]:/u.test(subpath)) return undefined
+        if (subpath.split('/').some(segment => segment === '' || segment === '.' || segment === '..')) return undefined
+      }
+      const commit = parts.find(part => !part.startsWith('path:'))
+      if (!commit || !/^[0-9a-f]{40}$/iu.test(commit)) return undefined
+      if (/^(?:github|gitlab|bitbucket|gist):[^\s]+$/iu.test(before)) return value
+      const gitPlus = /^git\+https:\/\//iu.test(before)
+      if (!gitPlus && !/^https:\/\//iu.test(before)) return undefined
+      let url
+      try {
+        url = new URL(before.replace(/^git\+/iu, ''))
+      } catch {
+        return undefined
+      }
+      if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return undefined
+      const segments = url.pathname.split('/').filter(Boolean)
+      if (segments.length === 0 || /\.(?:tgz|tar\.gz)$/iu.test(url.pathname)) return undefined
+      if (!gitPlus && segments.length < 2) return undefined
+      return value
+    }
+
     /** Why a listing refused to name newer versions, as short text the row can show. */
     function refusalText(list, t) {
       if (!list) return t('whyUnknown')
@@ -118,7 +181,7 @@ window.__ModuleLoader__.load({
     const zh = {
       tab: '插件更新管理',
       title: '插件更新管理',
-      intro: '检查当前配置中所有从注册表安装的插件，并把它们一起更新到最新兼容版本。',
+      intro: '检查当前配置中的第三方插件并更新到最新兼容版本；也可以打包导出所选插件及其配置，或从归档导入安装。',
       check: '检查更新',
       updateAll: '全部更新',
       updateSelected: '更新所选',
@@ -132,7 +195,7 @@ window.__ModuleLoader__.load({
       partial: '{count} 个插件可更新，{failed} 个检查失败',
       partialNone: '没有可更新的插件，但有 {failed} 个检查失败',
       checkedAt: '检查于 {time}',
-      noPlugins: '当前配置中没有从注册表安装的第三方插件。',
+      noPlugins: '当前配置中没有第三方插件。',
       noManagement: '当前 Host 没有开启插件管理，无法更新插件。',
       pending: '待更新',
       updating: '更新中…',
@@ -206,12 +269,46 @@ window.__ModuleLoader__.load({
       settingsUnauthorized: '需要登录当前 DSH 才能使用摘要（页面凭证缺失或已过期）。',
       settingsHostError: '摘要服务请求失败（HTTP {status}）：{detail}',
       settingsNetworkError: '无法连接摘要服务：{reason}',
+      exportSelected: '导出所选',
+      exporting: '正在打包导出…',
+      exportNothing: '请先勾选要导出的插件',
+      exportDone: '已导出 {count} 个插件',
+      exportFailed: '导出失败：{reason}',
+      importButton: '导入插件',
+      importPreparing: '正在读取归档…',
+      importFailed: '导入失败：{reason}',
+      importFileTooLarge: '归档太大（最大 {mb} MB）',
+      importPreview: '归档 {file} 包含 {count} 个插件',
+      importPreviewHint: '将安装尚未安装的插件并恢复插件配置；已安装的插件会跳过。凭据存储中的密钥不会导入。',
+      importStart: '开始导入',
+      importCancel: '取消',
+      importProgress: '正在导入 {current}/{total}：{name}',
+      importDone: '导入完成：已安装 {installed} 个，跳过 {skipped} 个，失败 {failed} 个',
+      importItemPending: '等待中',
+      importItemInstalling: '正在安装…',
+      importItemInstalled: '已安装',
+      importItemRestart: '已安装，重启后生效',
+      importItemSkipped: '已安装，跳过',
+      importItemProvided: '已由 DSH 提供，跳过',
+      importItemFailed: '安装失败',
+      importItemConfigDone: '配置恢复 {applied} 项',
+      importItemConfigSkipped: '{count} 项配置未恢复',
+      importItemConfigErrors: '{count} 项配置恢复失败：{reason}',
+      importItemViaFallback: '已从归档内嵌文件安装（本地来源，不参与自动更新）',
+      importDisableFailed: '已安装，但未能保持禁用状态：{reason}',
+      importDisableRestart: '已安装；禁用将在重启后生效',
+      importDisableOverridden: '已安装，但禁用被更高层的配置覆盖，当前可能仍处于启用状态',
+      importClose: '关闭',
+      importRows: '配置 {count} 项',
+      importDisabled: '已禁用',
+      noImportPlugins: '归档中没有插件',
+      transferNote: '导出与导入会打包插件文件以及当前 profile 对插件行的配置；凭据存储中的密钥不会随归档导出，写在插件行配置里的值会原样导出。',
     }
 
     const en = {
       tab: 'Plugin updates',
       title: 'Plugin update manager',
-      intro: 'Check every registry-installed plugin of this profile and bring them all to the newest compatible version.',
+      intro: 'Check the third-party plugins of this profile and update them to the newest compatible versions; selected plugins can also be exported with their configuration, or installed from an archive.',
       check: 'Check for updates',
       updateAll: 'Update all',
       updateSelected: 'Update selected',
@@ -225,7 +322,7 @@ window.__ModuleLoader__.load({
       partial: '{count} can be updated, {failed} check(s) failed',
       partialNone: 'Nothing to update, but {failed} check(s) failed',
       checkedAt: 'Checked {time}',
-      noPlugins: 'This profile has no third-party plugin installed from a registry.',
+      noPlugins: 'This profile has no third-party plugin installed.',
       noManagement: 'This Host does not expose plugin management, so plugins cannot be updated.',
       pending: 'Ready to update',
       updating: 'Updating…',
@@ -299,6 +396,40 @@ window.__ModuleLoader__.load({
       settingsUnauthorized: 'This page needs an authenticated DSH session to use summaries.',
       settingsHostError: 'Serving summaries failed (HTTP {status}): {detail}',
       settingsNetworkError: 'Cannot reach the summary service: {reason}',
+      exportSelected: 'Export selected',
+      exporting: 'Packing export…',
+      exportNothing: 'Select plugins to export first',
+      exportDone: 'Exported {count} plugin(s)',
+      exportFailed: 'Export failed: {reason}',
+      importButton: 'Import plugins',
+      importPreparing: 'Reading archive…',
+      importFailed: 'Import failed: {reason}',
+      importFileTooLarge: 'The archive is too large (maximum {mb} MB)',
+      importPreview: 'Archive {file} contains {count} plugin(s)',
+      importPreviewHint: 'Plugins that are not installed are added and their row configuration is restored; installed plugins are skipped. Keys in the credential store are not imported.',
+      importStart: 'Start import',
+      importCancel: 'Cancel',
+      importProgress: 'Importing {current}/{total}: {name}',
+      importDone: 'Import finished: {installed} installed, {skipped} skipped, {failed} failed',
+      importItemPending: 'Pending',
+      importItemInstalling: 'Installing…',
+      importItemInstalled: 'Installed',
+      importItemRestart: 'Installed, takes effect after restart',
+      importItemSkipped: 'Already installed, skipped',
+      importItemProvided: 'Provided by DSH, skipped',
+      importItemFailed: 'Install failed',
+      importItemConfigDone: 'Restored {applied} config row(s)',
+      importItemConfigSkipped: '{count} config row(s) not restored',
+      importItemConfigErrors: '{count} config row(s) failed: {reason}',
+      importItemViaFallback: 'Installed from the bundled copy in the archive (local source, not auto-updated)',
+      importDisableFailed: 'Installed, but could not keep it disabled: {reason}',
+      importDisableRestart: 'Installed; disabling takes effect after restart',
+      importDisableOverridden: 'Installed, but a higher-layer setting overrides the disable; it may still be enabled',
+      importClose: 'Close',
+      importRows: '{count} config row(s)',
+      importDisabled: 'Disabled',
+      noImportPlugins: 'The archive contains no plugins',
+      transferNote: 'Export and import carry plugin files and this profile’s row configuration. Keys in the credential store do not travel in the archive; values written into plugin row configuration are exported as-is.',
     }
 
     /** Human text for where the API key resolves from, so clear/status hints never assume DeepSeek. */
@@ -367,6 +498,17 @@ window.__ModuleLoader__.load({
         borderRadius: '6px', border: '0.5px solid var(--dsw-alias-border-l3)', background: 'transparent',
         color: 'var(--dsw-alias-label-primary)', fontSize: '13px',
       },
+      notice: { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere' },
+      noticeError: { margin: 0, color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere' },
+      importPanel: {
+        display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px', borderRadius: 'var(--dsw-radius-lg)',
+        border: '0.5px solid var(--dsw-alias-border-l3)', background: 'var(--dsw-alias-bg-layer-2)',
+      },
+      importList: { display: 'flex', flexDirection: 'column', gap: '6px', margin: 0, padding: 0, listStyle: 'none' },
+      importItem: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' },
+      importItemMain: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+      importItemName: { fontSize: '13px', lineHeight: '20px', fontWeight: 500, overflowWrap: 'anywhere' },
+      importActions: { display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' },
     }
 
     /* ------------------------------------------------------------------- view */
@@ -448,9 +590,9 @@ window.__ModuleLoader__.load({
           h('input', {
             type: 'checkbox',
             checked: Boolean(selected),
-            disabled: Boolean(busy) || candidate === undefined,
+            disabled: Boolean(busy),
             'aria-label': t('selectRow', { name: row.title || row.name }),
-            style: { ...css.checkbox, ...(candidate === undefined ? css.disabled : {}) },
+            style: { ...css.checkbox, ...(busy ? css.disabled : {}) },
             onChange: event => { onToggle(row.name, event.target.checked) },
           }),
         ),
@@ -544,6 +686,108 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Import archive preview, per-plugin progress, configuration results, and build-script retry. */
+    function ImportPanel({ t, op, busy, onStart, onCancel, onClose, onRetry }) {
+      const plugins = Array.isArray(op.plugins) ? op.plugins : []
+      const results = op.results || {}
+      const preview = op.phase === 'preview'
+      const running = op.phase === 'running'
+      const done = op.phase === 'done'
+      const labelOf = state => {
+        if (state === 'installing') return t('importItemInstalling')
+        if (state === 'done') return t('importItemInstalled')
+        if (state === 'restart') return t('importItemRestart')
+        if (state === 'skipped') return t('importItemSkipped')
+        if (state === 'provided') return t('importItemProvided')
+        if (state === 'failed') return t('importItemFailed')
+        return t('importItemPending')
+      }
+      const toneOf = state => state === 'failed' ? 'error'
+        : state === 'done' || state === 'restart' ? 'ok'
+          : state === 'skipped' || state === 'provided' ? 'neutral' : 'info'
+      let summary
+      if (op.phase === 'preparing') summary = t('importPreparing')
+      else if (preview) summary = plugins.length === 0
+        ? t('noImportPlugins')
+        : t('importPreview', { file: op.fileName, count: plugins.length })
+      else if (running) {
+        const current = plugins[op.currentIndex]
+        summary = current
+          ? t('importProgress', { current: op.currentIndex + 1, total: plugins.length, name: current.name })
+          : t('importPreparing')
+      } else if (done) {
+        const installed = plugins.filter(plugin => ['done', 'restart'].includes((results[plugin.name] || {}).state)).length
+        const skipped = plugins.filter(plugin => ['skipped', 'provided'].includes((results[plugin.name] || {}).state)).length
+        const failed = plugins.filter(plugin => (results[plugin.name] || {}).state === 'failed').length
+        summary = t('importDone', { installed, skipped, failed })
+      }
+      return h('div', { style: css.importPanel, 'data-dsh-update-import': '' },
+        h('div', { style: css.importActions },
+          h('strong', { style: css.title }, t('importButton')),
+          op.fileName ? h('span', { style: css.meta }, op.fileName) : null,
+        ),
+        h('p', { style: css.note, role: 'status', 'aria-live': 'polite' }, summary),
+        preview ? h('p', { style: css.note }, t('importPreviewHint')) : null,
+        plugins.length > 0
+          ? h('ul', { style: css.importList }, plugins.map(plugin => {
+            const result = results[plugin.name] || { state: 'pending' }
+            const config = result.config
+            return h('li', { key: plugin.name, style: css.importItem },
+              h('div', { style: css.importItemMain },
+                h('span', { style: css.importItemName }, `${plugin.name}@${plugin.version}`),
+                preview
+                  ? h('span', { style: css.meta }, [
+                    t('importRows', { count: Array.isArray(plugin.rows) ? plugin.rows.length : 0 }),
+                    plugin.enabled === false ? ` · ${t('importDisabled')}` : '',
+                  ].join(''))
+                  : null,
+                result.detail ? h('p', { style: css.failure }, result.detail) : null,
+                result.warning ? h('p', { style: css.warn }, result.warning) : null,
+                result.viaFallback ? h('p', { style: css.note }, t('importItemViaFallback')) : null,
+                config && config.applied > 0
+                  ? h('p', { style: css.ok }, t('importItemConfigDone', { applied: config.applied }))
+                  : null,
+                config && Array.isArray(config.skipped) && config.skipped.length > 0
+                  ? h('p', { style: css.warn }, t('importItemConfigSkipped', { count: config.skipped.length }))
+                  : null,
+                config && Array.isArray(config.errors) && config.errors.length > 0
+                  ? h('p', { style: css.failure }, t('importItemConfigErrors', {
+                    count: config.errors.length,
+                    reason: config.errors[0].message || t('unknown'),
+                  }))
+                  : null,
+              ),
+              h('span', { style: css.end },
+                result.pendingBuilds && result.pendingBuilds.length > 0 && onRetry && !running
+                  ? h('button', {
+                    type: 'button', style: { ...css.button, height: '26px', padding: '0 10px' },
+                    disabled: Boolean(busy),
+                    onClick: () => { onRetry(plugin.name, result.pendingBuilds) },
+                  }, t('allowBuilds'))
+                  : null,
+                preview ? null : h(Tag, { tone: toneOf(result.state) }, labelOf(result.state)),
+              ),
+            )
+          }))
+          : null,
+        preview
+          ? h('div', { style: css.importActions },
+            h('button', {
+              type: 'button', style: { ...css.button, ...css.primary, ...(busy || plugins.length === 0 ? css.disabled : {}) },
+              disabled: Boolean(busy) || plugins.length === 0,
+              onClick: onStart,
+            }, t('importStart')),
+            h('button', { type: 'button', style: css.button, disabled: Boolean(busy), onClick: onCancel }, t('importCancel')),
+          )
+          : null,
+        done
+          ? h('div', { style: css.importActions },
+            h('button', { type: 'button', style: css.button, disabled: Boolean(busy), onClick: onClose }, t('importClose')),
+          )
+          : null,
+      )
+    }
+
     /** The tab page. */
     function UpdateTab(props) {
       const { store, actions } = props
@@ -555,16 +799,23 @@ window.__ModuleLoader__.load({
       const updatable = rows.filter(row => row.candidate)
       const selection = state.selection || {}
       const isSelected = row => selection[row.name] !== undefined ? selection[row.name] : Boolean(row.candidate)
-      const selectedRows = updatable.filter(isSelected)
-      const allSelected = updatable.length > 0 && selectedRows.length === updatable.length
+      const selectedRows = rows.filter(isSelected)
+      const selectedUpdatable = updatable.filter(isSelected)
+      const allSelected = rows.length > 0 && selectedRows.length === rows.length
       const someSelected = selectedRows.length > 0
       const allBox = React.useRef(null)
+      const fileRef = React.useRef(null)
       React.useEffect(() => {
         if (allBox.current) allBox.current.indeterminate = someSelected && !allSelected
       }, [someSelected, allSelected])
       const failedChecks = rows.filter(row => row.check && row.check.state === 'failed')
       const skip = rows.filter(row => row.check && row.check.state === 'not-updatable')
-      const busy = state.running
+      const running = state.running
+      const preparing = state.importOp && state.importOp.phase === 'preparing'
+      const importing = state.importOp && state.importOp.phase === 'running'
+      const exporting = state.exporting === true
+      const busy = Boolean(running) || Boolean(preparing) || Boolean(importing) || exporting
+        || state.phase === 'loading' || state.phase === 'checking'
       const doneCount = rows.filter(row => row.result && (row.result.status === 'updated' || row.result.status === 'restart')).length
       const failCount = rows.filter(row => row.result && row.result.status !== 'updated' && row.result.status !== 'restart').length
 
@@ -574,7 +825,7 @@ window.__ModuleLoader__.load({
       else if (state.phase === 'loading') summary = t('loading')
       else if (state.phase === 'checking') summary = t('checking')
       else if (state.phase === 'unavailable') summary = t('noManagement')
-      else if (busy) summary = t('progress', { current: busy.index, total: busy.total, name: busy.name })
+      else if (running) summary = t('progress', { current: running.index, total: running.total, name: running.name })
       else if (state.phase === 'ready' && rows.length > 0) {
         if (updatable.length > 0) {
           summary = failedChecks.length > 0
@@ -593,22 +844,62 @@ window.__ModuleLoader__.load({
           h('div', { style: css.toolbar },
             h('button', {
               type: 'button',
-              style: { ...css.button, ...(Boolean(busy) || state.phase !== 'ready' ? css.disabled : {}) },
-              disabled: Boolean(busy) || state.phase !== 'ready',
+              style: { ...css.button, ...(busy || state.phase !== 'ready' ? css.disabled : {}) },
+              disabled: busy || state.phase !== 'ready',
               onClick: () => { actions.refresh(true) },
             }, t('check')),
             h('button', {
               type: 'button',
-              style: { ...css.button, ...css.primary, ...(Boolean(busy) || updatable.length === 0 ? css.disabled : {}) },
-              disabled: Boolean(busy) || updatable.length === 0,
+              style: { ...css.button, ...css.primary, ...(busy || updatable.length === 0 ? css.disabled : {}) },
+              disabled: busy || updatable.length === 0,
               onClick: () => { actions.updateAll(false) },
             }, t('updateAll')),
+            h('button', {
+              type: 'button',
+              style: { ...css.button, ...(busy || state.phase !== 'ready' || selectedRows.length === 0 ? css.disabled : {}) },
+              disabled: busy || state.phase !== 'ready' || selectedRows.length === 0,
+              onClick: () => { actions.exportSelected() },
+            }, exporting ? t('exporting') : t('exportSelected')),
+            h('button', {
+              type: 'button',
+              style: { ...css.button, ...(busy || state.phase !== 'ready' || Boolean(state.importOp) ? css.disabled : {}) },
+              disabled: busy || state.phase !== 'ready' || Boolean(state.importOp),
+              onClick: () => { if (fileRef.current) fileRef.current.click() },
+            }, preparing ? t('importPreparing') : t('importButton')),
+            h('input', {
+              ref: fileRef,
+              type: 'file',
+              accept: '.tar.gz,.tgz,application/gzip',
+              style: { display: 'none' },
+              onChange: event => {
+                const file = event.target.files && event.target.files[0]
+                event.target.value = ''
+                if (file) actions.prepareImport(file)
+              },
+            }),
             h('button', {
               type: 'button', style: css.button,
               onClick: () => { actions.openSettings() },
             }, t('settings')),
           ),
         ),
+        state.notice
+          ? h('p', {
+            style: state.notice.tone === 'error' ? css.noticeError : css.notice,
+            role: 'status', 'aria-live': 'polite',
+          }, state.notice.text)
+          : null,
+        state.importOp
+          ? h(ImportPanel, {
+            t,
+            op: state.importOp,
+            busy,
+            onStart: () => { actions.startImport() },
+            onCancel: () => { actions.cancelImport() },
+            onClose: () => { actions.closeImport() },
+            onRetry: (name, builds) => { actions.retryImport(name, builds) },
+          })
+          : null,
         state.settings && state.settings.open
           ? h(SettingsPanel, {
             t,
@@ -651,23 +942,24 @@ window.__ModuleLoader__.load({
                 ref: allBox,
                 type: 'checkbox',
                 checked: allSelected,
-                disabled: updatable.length === 0 || Boolean(busy),
-                style: { ...css.checkbox, ...(updatable.length === 0 || Boolean(busy) ? css.disabled : {}) },
+                disabled: rows.length === 0 || busy,
+                style: { ...css.checkbox, ...(rows.length === 0 || busy ? css.disabled : {}) },
                 onChange: event => { actions.selectAll(event.target.checked) },
               }),
               h('span', null, t('selectAll')),
-              h('span', { style: css.meta }, t('selectedCount', { selected: selectedRows.length, total: updatable.length })),
+              h('span', { style: css.meta }, t('selectedCount', { selected: selectedRows.length, total: rows.length })),
             ),
             h('button', {
               type: 'button',
-              style: { ...css.button, ...css.primary, ...(Boolean(busy) || selectedRows.length === 0 ? css.disabled : {}) },
-              disabled: Boolean(busy) || selectedRows.length === 0,
+              style: { ...css.button, ...css.primary, ...(busy || selectedUpdatable.length === 0 ? css.disabled : {}) },
+              disabled: busy || selectedUpdatable.length === 0,
               onClick: () => { actions.updateAll(true) },
             }, t('updateSelected')),
           )
           : null,
         skip.length > 0 && state.phase === 'ready' ? h('p', { style: css.note }, t('skipNote', { count: skip.length })) : null,
         h('p', { style: css.note }, t('note')),
+        h('p', { style: css.note }, t('transferNote')),
       )
     }
 
@@ -680,13 +972,19 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-plugin-update-manager: dictionaries')
       const t = ctx.locale.bind(NS)
-      const store = createStore({ phase: 'idle', error: undefined, rows: [], running: null, selection: {}, config: undefined, settings: { open: false } })
+      const store = createStore({
+        phase: 'idle', error: undefined, rows: [], running: null, selection: {}, config: undefined, settings: { open: false },
+        exporting: false, notice: undefined, importOp: undefined,
+      })
       const actions = createActions(ctx, store, t)
       ctx.effect(() => {
         const offs = [
           ctx.remote.$on('plugin-manager/update-state', progress => { actions.progress(progress) }),
           ctx.on('connection/reset', () => {
-            store.set({ phase: 'idle', error: undefined, rows: [], running: null, selection: {}, settings: { open: false } })
+            store.set({
+              phase: 'idle', error: undefined, rows: [], running: null, selection: {}, settings: { open: false },
+              exporting: false, notice: undefined, importOp: undefined,
+            })
             actions.reenter()
           }),
         ]
@@ -704,6 +1002,41 @@ window.__ModuleLoader__.load({
       let generation = 0
       let summaryGeneration = 0
       let currentRequestId
+
+      /** Whether an update, export, or import currently owns the action channel. */
+      const isBusy = () => {
+        const state = store.get()
+        return Boolean(state.running) || state.exporting === true
+          || Boolean(state.importOp && (state.importOp.phase === 'preparing' || state.importOp.phase === 'running'))
+          || state.phase === 'loading' || state.phase === 'checking'
+      }
+
+      /** Ask the Host to remove unpacked import directories that no installation needs any more. */
+      async function cleanupImportDirs(dirs) {
+        const list = (Array.isArray(dirs) ? dirs : []).filter(dir => typeof dir === 'string' && dir !== '').slice(0, 100)
+        if (list.length === 0) return
+        try {
+          await hostFetch(IMPORT_CLEANUP_ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dirs: list }),
+            signal: AbortSignal.timeout(30000),
+          })
+        } catch {
+          // A leftover unpacked directory is harmless; the Host never removes one a profile dependency uses.
+        }
+      }
+
+      /** Patch one archived plugin's result inside the import panel. */
+      const patchImport = (name, patch) => {
+        const op = store.get().importOp
+        if (!op) return
+        const previous = (op.results && op.results[name]) || {}
+        store.set({
+          ...store.get(),
+          importOp: { ...op, results: { ...(op.results || {}), [name]: { ...previous, ...patch } } },
+        })
+      }
 
       const patchRow = (name, patch) => {
         const next = store.get()
@@ -841,7 +1174,7 @@ window.__ModuleLoader__.load({
        * @param onlySelected - update just the checked rows; false updates every updatable row.
        */
       async function updateAll(onlySelected) {
-        if (store.get().running) return
+        if (isBusy()) return
         const state = store.get()
         const selection = state.selection || {}
         const targets = state.rows.filter(row => row.candidate && (!onlySelected || (selection[row.name] !== undefined ? selection[row.name] : true)))
@@ -894,7 +1227,7 @@ window.__ModuleLoader__.load({
 
       /** Retry one failed update with the build scripts the person allowed, then read the profile again. */
       async function retry(row, builds) {
-        if (store.get().running) return
+        if (isBusy()) return
         const target = row.candidate
         if (!target) return
         store.set({ ...store.get(), running: { name: row.name, index: 1, total: 1 } })
@@ -919,12 +1252,329 @@ window.__ModuleLoader__.load({
         store.set({ ...next, selection: { ...(next.selection || {}), [name]: checked } })
       }
 
-      /** Select or clear every row that can be updated. */
+      /** Select or clear every row, so the same ticks drive both the update and export actions. */
       function selectAll(checked) {
         const next = store.get()
         const selection = { ...(next.selection || {}) }
-        for (const row of next.rows) if (row.candidate) selection[row.name] = checked
+        for (const row of next.rows) selection[row.name] = checked
         store.set({ ...next, selection })
+      }
+
+      /** Package the selected rows into a `.tar.gz` and hand it to the browser as a download. */
+      async function exportSelected() {
+        if (isBusy()) return
+        const state = store.get()
+        const selection = state.selection || {}
+        const names = state.rows
+          .filter(row => selection[row.name] !== undefined ? selection[row.name] : Boolean(row.candidate))
+          .map(row => row.name)
+        if (names.length === 0) {
+          store.set({ ...store.get(), notice: { tone: 'error', text: t('exportNothing') } })
+          return
+        }
+        store.set({ ...store.get(), exporting: true, notice: undefined })
+        try {
+          const response = await hostFetchDownload(EXPORT_ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ names }),
+            signal: AbortSignal.timeout(10 * 60 * 1000),
+          })
+          const type = response.headers.get('content-type') ?? ''
+          if (!response.ok || type.includes('application/json') || type.includes('text/html')) {
+            const payload = await response.json().catch(() => undefined)
+            throw new Error((payload && payload.message) || `HTTP ${response.status}`)
+          }
+          const blob = await response.blob()
+          const disposition = response.headers.get('content-disposition') ?? ''
+          const match = /filename="([^"]+)"/u.exec(disposition)
+          const fileName = match ? match[1] : `dsh-plugins-${names.length}.tar.gz`
+          const href = URL.createObjectURL(blob)
+          setTimeout(() => { URL.revokeObjectURL(href) }, 10000)
+          const anchor = document.createElement('a')
+          anchor.href = href
+          anchor.download = fileName
+          document.body.appendChild(anchor)
+          anchor.click()
+          anchor.remove()
+          store.set({
+            ...store.get(),
+            exporting: false,
+            notice: { tone: 'info', text: t('exportDone', { count: names.length }) },
+          })
+        } catch (error) {
+          store.set({
+            ...store.get(),
+            exporting: false,
+            notice: { tone: 'error', text: t('exportFailed', { reason: messageOf(error) }) },
+          })
+        }
+      }
+
+      /** Upload an archive to the Host, which validates it and unpacks each package for installation. */
+      async function prepareImport(file) {
+        if (isBusy() || !file) return
+        if (file.size > MAX_IMPORT_BYTES) {
+          store.set({
+            ...store.get(),
+            importOp: undefined,
+            notice: {
+              tone: 'error',
+              text: t('importFailed', {
+                reason: t('importFileTooLarge', { mb: Math.round(MAX_IMPORT_BYTES / (1024 * 1024)) }),
+              }),
+            },
+          })
+          return
+        }
+        store.set({
+          ...store.get(),
+          notice: undefined,
+          importOp: { phase: 'preparing', fileName: file.name, plugins: [], results: {} },
+        })
+        try {
+          const response = await hostFetch(IMPORT_ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/gzip' },
+            body: file,
+            signal: AbortSignal.timeout(5 * 60 * 1000),
+          })
+          const payload = await response.json().catch(() => undefined)
+          if (!response.ok || !payload || payload.ok !== true) {
+            throw new Error((payload && payload.message) || `HTTP ${response.status}`)
+          }
+          const plugins = Array.isArray(payload.plugins) ? payload.plugins : []
+          const results = {}
+          for (const plugin of plugins) results[plugin.name] = { state: 'pending' }
+          store.set({
+            ...store.get(),
+            importOp: { phase: 'preview', fileName: file.name, plugins, results },
+          })
+        } catch (error) {
+          store.set({
+            ...store.get(),
+            importOp: undefined,
+            notice: { tone: 'error', text: t('importFailed', { reason: messageOf(error) }) },
+          })
+        }
+      }
+
+      /** Install the plugins in the preview one by one, then restore each installed plugin's row configuration. */
+      async function startImport() {
+        const op = store.get().importOp
+        if (!op || op.phase !== 'preview' || isBusy()) return
+        const plugins = Array.isArray(op.plugins) ? op.plugins : []
+        const results = {}
+        for (const plugin of plugins) results[plugin.name] = { state: 'pending' }
+        store.set({ ...store.get(), notice: undefined, importOp: { ...op, phase: 'running', currentIndex: 0, results } })
+        let installed = new Map()
+        try {
+          const bundles = unwrap(await listBundlesCompat())
+          installed = new Map((Array.isArray(bundles) ? bundles : []).map(bundle => [bundle.name, bundle]))
+        } catch {
+          // The installation itself reports already-installed if this probe could not run.
+        }
+        for (const [index, plugin] of plugins.entries()) {
+          const current = store.get().importOp
+          if (!current) return
+          store.set({ ...store.get(), importOp: { ...current, currentIndex: index } })
+          const existing = installed.get(plugin.name)
+          if (existing && (existing.installed === true || existing.availability === 'installation')) {
+            patchImport(plugin.name, { state: existing.installed === true ? 'skipped' : 'provided' })
+            continue
+          }
+          await importOne(plugin, undefined)
+        }
+        const finished = store.get().importOp
+        if (finished) {
+          const unused = plugins
+            .filter(plugin => {
+              const result = finished.results[plugin.name]
+              if (!result) return false
+              if (result.state === 'skipped' || result.state === 'provided') return true
+              return result.viaFallback !== true && (result.state === 'done' || result.state === 'restart')
+            })
+            .map(plugin => plugin.fallbackSpec)
+          await cleanupImportDirs(unused)
+        }
+        const after = store.get().importOp
+        if (after) store.set({ ...store.get(), importOp: { ...after, phase: 'done', currentIndex: undefined } })
+        await refresh()
+      }
+
+      /** Try one installation through the pluginManager Remote and read its change result. */
+      async function tryImportInstall(plugin, spec, approvedBuilds) {
+        const options = {
+          requestId: requestId(),
+          expected: { name: plugin.name, version: plugin.version },
+        }
+        if (Array.isArray(approvedBuilds) && approvedBuilds.length > 0) options.approvedBuilds = [...approvedBuilds]
+        try {
+          const answer = await ctx.remote.pluginManager.installBundle(spec, options)
+          if (!answer || answer.ok !== true) {
+            const reason = answer && answer.error && (answer.error.message || answer.error.code)
+            return { ok: false, detail: reason || t('unknown') }
+          }
+          const change = answer.value
+          if (!change) return { ok: true, change: { application: 'applied' }, detail: undefined }
+          if (change.application === 'failed' || change.application === 'cancelled') {
+            const error = change.error
+            const detail = error && (error.diagnostic || error.code) ? String(error.diagnostic || error.code) : t('unknown')
+            const pendingBuilds = Array.isArray(change.pendingBuilds) && change.pendingBuilds.length > 0
+              ? change.pendingBuilds
+              : undefined
+            return { ok: false, detail, pendingBuilds }
+          }
+          return { ok: true, change }
+        } catch (error) {
+          return { ok: false, detail: messageOf(error) }
+        }
+      }
+
+      /** Ask the Host to restore the rows of one just-installed plugin. */
+      async function applyImportConfig(plugin) {
+        try {
+          const response = await hostFetch(IMPORT_CONFIG_ROUTE, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: plugin.name, rows: plugin.rows }),
+            signal: AbortSignal.timeout(120000),
+          })
+          const payload = await response.json().catch(() => undefined)
+          if (!response.ok || !payload || payload.ok !== true) {
+            return {
+              applied: 0,
+              skipped: [],
+              errors: [{ id: '*', message: (payload && payload.message) || `HTTP ${response.status}` }],
+            }
+          }
+          return {
+            applied: Number.isFinite(payload.applied) ? payload.applied : 0,
+            skipped: Array.isArray(payload.skipped) ? payload.skipped : [],
+            errors: Array.isArray(payload.errors) ? payload.errors : [],
+          }
+        } catch (error) {
+          return { applied: 0, skipped: [], errors: [{ id: '*', message: messageOf(error) }] }
+        }
+      }
+
+      /** Disable a bundle again when the archive recorded it as disabled. */
+      async function disableImportedBundle(name) {
+        try {
+          const answer = await ctx.remote.pluginManager.setBundleEnabled(name, false)
+          if (!answer || answer.ok !== true) {
+            const reason = answer && answer.error && (answer.error.message || answer.error.code)
+            return { ok: false, detail: reason || t('unknown') }
+          }
+          const change = answer.value
+          if (change && (change.application === 'failed' || change.application === 'cancelled')) {
+            const error = change.error
+            return { ok: false, detail: error && (error.diagnostic || error.code) ? String(error.diagnostic || error.code) : t('unknown') }
+          }
+          return {
+            ok: true,
+            restart: Boolean(change && change.application === 'restart-required'),
+            overridden: Boolean(change && change.application === 'overridden'),
+          }
+        } catch (error) {
+          return { ok: false, detail: messageOf(error) }
+        }
+      }
+
+      /** Mark one installed plugin done after restoring its configuration and recorded enable state. */
+      async function finishImport(plugin, change, viaFallback) {
+        const restart = Boolean(change && change.application === 'restart-required')
+        let config
+        if (Array.isArray(plugin.rows) && plugin.rows.length > 0) config = await applyImportConfig(plugin)
+        let warning
+        if (plugin.enabled === false) {
+          const disabled = await disableImportedBundle(plugin.name)
+          if (!disabled.ok) warning = t('importDisableFailed', { reason: disabled.detail })
+          else if (disabled.restart) warning = t('importDisableRestart')
+          else if (disabled.overridden) warning = t('importDisableOverridden')
+        }
+        patchImport(plugin.name, {
+          state: restart ? 'restart' : 'done',
+          viaFallback,
+          config,
+          warning,
+          detail: undefined,
+          pendingBuilds: undefined,
+        })
+      }
+
+      /** Record a failed installation, keeping the build-script list for an explicit retry. */
+      function finishImportFailure(plugin, attempt, details) {
+        patchImport(plugin.name, {
+          state: 'failed',
+          detail: details.filter(Boolean).join('; ') || t('unknown'),
+          pendingBuilds: attempt.pendingBuilds,
+        })
+      }
+
+      /**
+       * Install one archived plugin. Its recorded source spec is tried first (registry and Git installations stay
+       * updatable that way); a local or failed source falls back to the package directory unpacked from the archive.
+       */
+      async function importOne(plugin, approvedBuilds) {
+        patchImport(plugin.name, {
+          state: 'installing', detail: undefined, pendingBuilds: undefined, config: undefined, viaFallback: false,
+        })
+        const details = []
+        const source = trustedImportSource(plugin.name, plugin.version, plugin.source)
+        if (source !== undefined) {
+          const attempt = await tryImportInstall(plugin, source, approvedBuilds)
+          if (attempt.ok) return finishImport(plugin, attempt.change, false)
+          if (attempt.detail) details.push(attempt.detail)
+          if (attempt.pendingBuilds) return finishImportFailure(plugin, attempt, details)
+        }
+        const fallback = typeof plugin.fallbackSpec === 'string' ? plugin.fallbackSpec : ''
+        if (fallback !== '') {
+          const attempt = await tryImportInstall(plugin, fallback, approvedBuilds)
+          if (attempt.ok) return finishImport(plugin, attempt.change, true)
+          if (attempt.detail) details.push(attempt.detail)
+          if (attempt.pendingBuilds) return finishImportFailure(plugin, attempt, details)
+        }
+        patchImport(plugin.name, { state: 'failed', detail: details.filter(Boolean).join('; ') || t('unknown'), pendingBuilds: undefined })
+      }
+
+      /** Retry one failed import after the person allowed its blocked build scripts. */
+      async function retryImport(name, builds) {
+        const op = store.get().importOp
+        if (!op || op.phase !== 'done' || isBusy()) return
+        const plugin = op.plugins.find(item => item.name === name)
+        if (!plugin) return
+        store.set({
+          ...store.get(),
+          notice: undefined,
+          importOp: { ...op, phase: 'running', currentIndex: op.plugins.indexOf(plugin) },
+        })
+        await importOne(plugin, builds)
+        const afterRetry = store.get().importOp
+        const retried = afterRetry && afterRetry.results[name]
+        if (afterRetry && retried && retried.viaFallback !== true
+          && (retried.state === 'done' || retried.state === 'restart')) {
+          await cleanupImportDirs([plugin.fallbackSpec])
+        }
+        const after = store.get().importOp
+        if (after) store.set({ ...store.get(), importOp: { ...after, phase: 'done', currentIndex: undefined } })
+        await refresh()
+      }
+
+      /** Discard a preview before any installation starts and remove its unused unpacked packages. */
+      async function cancelImport() {
+        const op = store.get().importOp
+        if (!op || op.phase !== 'preview') return
+        store.set({ ...store.get(), importOp: undefined, notice: undefined })
+        await cleanupImportDirs(op.plugins.map(plugin => plugin.fallbackSpec))
+      }
+
+      /** Close a finished import panel; directories no dependency uses are removed, referenced ones are kept. */
+      async function closeImport() {
+        const op = store.get().importOp
+        if (!op || op.phase === 'preparing' || op.phase === 'running') return
+        store.set({ ...store.get(), importOp: undefined, notice: undefined })
+        await cleanupImportDirs(op.plugins.map(plugin => plugin.fallbackSpec))
       }
 
       /** Read the summary settings from the Host; a missing route leaves summaries unavailable. */
@@ -1174,7 +1824,11 @@ window.__ModuleLoader__.load({
         entered = false
       }
 
-      return { enter, reenter, refresh, check, updateAll, retry, progress, toggle, selectAll, openSettings, closeSettings, updateDraft, saveSettings, loadConfig, summaryRetry, testSettings, clearKey }
+      return {
+        enter, reenter, refresh, check, updateAll, retry, progress, toggle, selectAll,
+        exportSelected, prepareImport, startImport, retryImport, cancelImport, closeImport,
+        openSettings, closeSettings, updateDraft, saveSettings, loadConfig, summaryRetry, testSettings, clearKey,
+      }
     }
 
     /** The message of a thrown value. */

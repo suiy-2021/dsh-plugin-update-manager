@@ -1,8 +1,8 @@
 {
   "name": "dsh-plugin-update-manager",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "type": "module",
-  "description": "Check every plugin installed in the current dsh profile for newer releases and update the selected ones in one pass",
+  "description": "Check, update, export, and import plugins in the current dsh profile, with summarized release notes",
   "keywords": [
     "dsh-plugin",
     "deepseek-harness"
@@ -27,6 +27,7 @@
   "files": [
     "index.js",
     "client.js",
+    "archive.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
@@ -53,7 +54,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "check": "node --check client.js && node --check index.js && node scripts/check-client.mjs && node --test scripts/test-host.mjs",
-    "test": "node --test scripts/test-host.mjs"
+    "check": "node --check client.js && node --check index.js && node --check archive.js && node scripts/check-client.mjs client.js index.js archive.js && node --test scripts/test-host.mjs scripts/test-client.mjs",
+    "test": "node --test scripts/test-host.mjs scripts/test-client.mjs"
   }
 }

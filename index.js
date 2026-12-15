@@ -9,13 +9,42 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { createReadStream } from 'node:fs'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import { Readable } from 'node:stream'
+import { createGzip } from 'node:zlib'
+import {
+  ARCHIVE_FORMAT, ARCHIVE_VERSION, exportableInstallSource, isPackageName, isPlainObject, isVersion,
+  parseImportArchive, rowsForBundle, tarEndMarker, tarEntryChunks, tarEntryPadding, validateRowConfigs,
+} from './archive.js'
 
 /** Exact route paths below /api; each segment must match [A-Za-z0-9_$.-]+. */
 const SUMMARY_ROUTE = '/api/plugin-update-manager/summary'
 const CONFIG_ROUTE = '/api/plugin-update-manager/config'
 const TEST_ROUTE = '/api/plugin-update-manager/test'
+const EXPORT_ROUTE = '/api/plugin-update-manager/export'
+const IMPORT_ROUTE = '/api/plugin-update-manager/import'
+const IMPORT_CONFIG_ROUTE = '/api/plugin-update-manager/import-config'
+const IMPORT_CLEANUP_ROUTE = '/api/plugin-update-manager/import-cleanup'
+
+/** This bundle's own name: importing it would replace the running code, so it is never exported or imported. */
+const SELF = 'dsh-plugin-update-manager'
+
+/** Bounds on one export or import, so a click cannot exhaust memory or fill the disk. */
+const MAX_EXPORT_PLUGINS = 100
+const MAX_EXPORT_FILES = 60000
+const MAX_EXPORT_PACKAGE_BYTES = 128 * 1024 * 1024
+const MAX_EXPORT_TOTAL_BYTES = 128 * 1024 * 1024
+/** The archive cap exceeds the export cap so gzip/tar framing can never make a legal export unimportable. */
+const MAX_IMPORT_BYTES = 160 * 1024 * 1024
+const MAX_IMPORT_UNPACKED_BYTES = 384 * 1024 * 1024
+const MAX_IMPORT_ENTRIES = 100000
+const MAX_CONFIG_BYTES = 2 * 1024 * 1024
+
+/** Where an imported archive's package directories are unpacked; used as the offline install fallback. */
+const IMPORT_DIR = '.dsh-plugin-imports'
 
 /** Hard caps so one click cannot hang the page. */
 const FETCH_TIMEOUT_MS = 15000
@@ -52,7 +81,8 @@ const packumentCache = new Map()
 const packumentInflight = new Map()
 
 /**
- * Register the three routes when this profile composes a Web connection; a CLI composition skips them.
+ * Register the routes when this profile composes a Web connection; a CLI composition skips them. The export/import
+ * routes are on this plugin's own `/api` channel and therefore inherit the Host's owner-only authentication.
  * @param ctx - Host plugin context.
  * @param config - Optional row config from cordis.patch.yml.
  */
@@ -77,6 +107,30 @@ export function apply(ctx, config) {
       requestBody: 'buffered',
       fetch: request => answerTest(request, ctx, defaults),
     }), `dsh-plugin-update-manager: ${TEST_ROUTE}`)
+    scope.effect(() => scope.connection.fetch.register({
+      path: EXPORT_ROUTE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => answerExport(request, ctx),
+    }), `dsh-plugin-update-manager: ${EXPORT_ROUTE}`)
+    scope.effect(() => scope.connection.fetch.register({
+      path: IMPORT_ROUTE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => answerImport(request, ctx),
+    }), `dsh-plugin-update-manager: ${IMPORT_ROUTE}`)
+    scope.effect(() => scope.connection.fetch.register({
+      path: IMPORT_CONFIG_ROUTE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => answerImportConfig(request, ctx),
+    }), `dsh-plugin-update-manager: ${IMPORT_CONFIG_ROUTE}`)
+    scope.effect(() => scope.connection.fetch.register({
+      path: IMPORT_CLEANUP_ROUTE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: request => answerImportCleanup(request, ctx),
+    }), `dsh-plugin-update-manager: ${IMPORT_CLEANUP_ROUTE}`)
   })
 }
 
@@ -280,6 +334,523 @@ async function answerConfig(request, ctx, defaults) {
     warning: settings.unsafeBaseUrl ? 'saved-base-url-rejected' : undefined,
     persistence: filePath(ctx) === undefined ? 'memory' : 'file',
   })
+}
+
+/* ----------------------------------------------------------- export/import */
+
+/** The profile directory and the two Host services export needs. */
+function exportServices(ctx) {
+  const dir = profileDir(ctx)
+  if (dir === undefined) {
+    return { error: json(503, { ok: false, code: 'no-profile', message: '找不到当前 profile 目录' }) }
+  }
+  const manager = ctx.get('pluginManager')
+  if (manager === undefined || typeof manager.listBundles !== 'function') {
+    return { error: json(503, { ok: false, code: 'no-plugin-manager', message: '当前 Host 没有插件管理服务，无法导出插件' }) }
+  }
+  const editor = ctx.get('configEditor')
+  if (editor === undefined || typeof editor.configuration !== 'function') {
+    return { error: json(503, { ok: false, code: 'no-config-editor', message: '当前 Host 没有插件配置服务，无法导出配置' }) }
+  }
+  return { dir, manager, editor }
+}
+
+/** Resolve one installed package's real directory under the profile's node_modules. */
+async function resolvePackageDir(profileDirectory, name) {
+  const direct = join(profileDirectory, 'node_modules', ...name.split('/'))
+  let resolved
+  try {
+    resolved = await realpath(direct)
+  } catch {
+    throw new Error(`找不到已安装的插件目录：${name}`)
+  }
+  const info = await stat(resolved)
+  if (!info.isDirectory()) throw new Error(`插件路径不是目录：${name}`)
+  return resolved
+}
+
+/** Read and check one installed package's manifest. */
+async function readPackageInfo(dir, name) {
+  const file = join(dir, 'package.json')
+  let info
+  try {
+    info = await stat(file)
+  } catch {
+    throw new Error(`插件 ${name} 缺少 package.json`)
+  }
+  if (info.size > 1024 * 1024) throw new Error(`插件 ${name} 的 package.json 过大`)
+  let manifest
+  try {
+    manifest = JSON.parse(await readFile(file, 'utf8'))
+  } catch {
+    throw new Error(`插件 ${name} 的 package.json 不是有效的 JSON`)
+  }
+  if (!isPlainObject(manifest) || manifest.name !== name) throw new Error(`插件 ${name} 的 package.json 名称不一致`)
+  if (!isVersion(manifest.version)) throw new Error(`插件 ${name} 的版本号不合法`)
+  if (!isPlainObject(manifest.dsh) || !isPlainObject(manifest.dsh.bundle)) {
+    throw new Error(`插件 ${name} 不是 dsh 组合包`)
+  }
+  return { name: manifest.name, version: manifest.version }
+}
+
+/**
+ * List the files a package export carries: regular files only, skipping `node_modules`, `.git`, and symlinks.
+ * @returns entries with an archive-relative path, absolute path, size, mode, and mtime.
+ */
+async function collectPackageFiles(rootDir) {
+  const files = []
+  let bytes = 0
+  const walk = async (dir, prefix) => {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch (error) {
+      throw new Error(`无法读取插件目录 ${prefix || rootDir}：${messageOf(error)}`)
+    }
+    entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue
+      const relativePath = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+      if (relativePath.length > 4096 || /[\u0000-\u001f\u007f\\]/u.test(relativePath)) {
+        throw new Error(`插件文件路径不受支持：${relativePath}`)
+      }
+      const absolutePath = join(dir, entry.name)
+      if (entry.isSymbolicLink()) continue
+      if (entry.isDirectory()) {
+        await walk(absolutePath, relativePath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const info = await stat(absolutePath)
+      if (!info.isFile()) continue
+      if (files.length + 1 > MAX_EXPORT_FILES) throw new Error('插件的文件数量超过导出上限')
+      bytes += info.size
+      if (bytes > MAX_EXPORT_PACKAGE_BYTES) throw new Error('插件的文件总大小超过单插件导出上限')
+      files.push({
+        path: relativePath,
+        absolute: absolutePath,
+        size: info.size,
+        mode: info.mode & 0o777,
+        mtime: Math.floor(info.mtimeMs / 1000),
+      })
+    }
+  }
+  await walk(rootDir, '')
+  if (files.length === 0) throw new Error('插件目录中没有可导出的文件')
+  return files
+}
+
+/** A filesystem-safe timestamp for the download name. */
+function exportStamp(date) {
+  return date.toISOString().replace(/[-:]/gu, '').replace(/\.\d+Z$/u, 'Z')
+}
+
+/** Stream one export archive: manifest first, then each plugin's files under `plugins/<index>/`. */
+async function* exportTarStream(manifest, packages, mtime) {
+  const manifestBytes = Buffer.from(JSON.stringify(manifest), 'utf8')
+  yield* tarEntryChunks('manifest.json', manifestBytes.length, { mode: 0o600, mtime })
+  yield manifestBytes
+  yield tarEntryPadding(manifestBytes.length)
+  for (const [index, plugin] of packages.entries()) {
+    for (const file of plugin.files) {
+      yield* tarEntryChunks(`plugins/${index}/${file.path}`, file.size, { mode: file.mode, mtime: file.mtime })
+      let written = 0
+      for await (const chunk of createReadStream(file.absolute)) {
+        written += chunk.length
+        yield chunk
+      }
+      if (written !== file.size) throw new Error(`文件在导出期间发生变化：${file.path}`)
+      yield tarEntryPadding(file.size)
+    }
+  }
+  yield tarEndMarker()
+}
+
+/**
+ * Answer an export request: `{ names }` of installed third-party bundles. Writes a `.tar.gz` holding the manifest
+ * (plugin specs and row configuration) and each package's files. Nothing partial is sent when validation fails.
+ */
+async function answerExport(request, ctx) {
+  const { body, error } = await readJsonBody(request)
+  if (error !== undefined) return error
+  if (!body || !Array.isArray(body.names)) {
+    return json(400, { ok: false, code: 'bad-request', message: '需要 names 参数' })
+  }
+  if (body.names.length === 0) {
+    return json(400, { ok: false, code: 'bad-request', message: '请选择要导出的插件' })
+  }
+  if (body.names.length > MAX_EXPORT_PLUGINS) {
+    return json(400, { ok: false, code: 'bad-request', message: '一次导出的插件数量过多' })
+  }
+  const names = []
+  for (const name of body.names) {
+    if (!isPackageName(name)) {
+      return json(400, { ok: false, code: 'bad-request', message: '插件名称不合法' })
+    }
+    if (name === SELF) {
+      return json(400, { ok: false, code: 'bad-request', message: '不能导出正在运行的更新管理插件本身' })
+    }
+    if (!names.includes(name)) names.push(name)
+  }
+  const services = exportServices(ctx)
+  if (services.error !== undefined) return services.error
+  let bundles
+  let configuration
+  try {
+    bundles = await services.manager.listBundles()
+    configuration = services.editor.configuration()
+  } catch (error) {
+    return json(502, { ok: false, code: 'read-failed', message: `读取插件或配置失败：${messageOf(error)}` })
+  }
+  const byName = new Map((Array.isArray(bundles) ? bundles : []).map(bundle => [bundle.name, bundle]))
+  const packages = []
+  let totalFiles = 0
+  let totalBytes = 0
+  for (const name of names) {
+    const bundle = byName.get(name)
+    if (bundle === undefined || bundle.installed !== true || bundle.availability === 'missing') {
+      return json(400, { ok: false, code: 'not-installed', message: `${name} 不是当前 profile 中已安装的插件` })
+    }
+    if (bundle.official === true) {
+      return json(400, { ok: false, code: 'not-third-party', message: '只能导出页面中列出的第三方插件' })
+    }
+    let packageDir
+    let packageInfo
+    try {
+      packageDir = await resolvePackageDir(services.dir, name)
+      packageInfo = await readPackageInfo(packageDir, name)
+    } catch (error) {
+      return json(400, { ok: false, code: 'package-unreadable', message: messageOf(error) })
+    }
+    if (typeof bundle.version === 'string' && bundle.version !== packageInfo.version) {
+      return json(409, {
+        ok: false, code: 'version-mismatch',
+        message: `${name} 的安装目录版本 ${packageInfo.version} 与插件管理记录 ${bundle.version} 不一致`,
+      })
+    }
+    let files
+    try {
+      files = await collectPackageFiles(packageDir)
+    } catch (error) {
+      return json(413, { ok: false, code: 'package-too-large', message: messageOf(error) })
+    }
+    let rows
+    try {
+      rows = rowsForBundle(bundle, configuration)
+    } catch (error) {
+      return json(422, { ok: false, code: 'config-not-exportable', message: messageOf(error) })
+    }
+    totalFiles += files.length
+    let packageBytes = 0
+    for (const file of files) packageBytes += file.size
+    totalBytes += packageBytes
+    if (totalFiles > MAX_EXPORT_FILES) {
+      return json(413, { ok: false, code: 'too-large', message: '所选插件的文件数量超过导出上限' })
+    }
+    if (packageBytes > MAX_EXPORT_PACKAGE_BYTES) {
+      return json(413, { ok: false, code: 'too-large', message: `${name} 的文件总大小超过单插件导出上限` })
+    }
+    if (totalBytes > MAX_EXPORT_TOTAL_BYTES) {
+      return json(413, { ok: false, code: 'too-large', message: '所选插件的文件总大小超过导出上限' })
+    }
+    packages.push({
+      name,
+      version: packageInfo.version,
+      source: exportableInstallSource(name, packageInfo.version, bundle.source),
+      enabled: bundle.enabled !== false,
+      rows,
+      files,
+    })
+  }
+  const manifest = {
+    format: ARCHIVE_FORMAT,
+    formatVersion: ARCHIVE_VERSION,
+    createdAt: new Date().toISOString(),
+    plugins: packages.map(plugin => ({
+      name: plugin.name, version: plugin.version, source: plugin.source, enabled: plugin.enabled, rows: plugin.rows,
+    })),
+  }
+  const now = Math.floor(Date.now() / 1000)
+  const fileName = `dsh-plugins-${packages.length}-${exportStamp(new Date())}.tar.gz`
+  const stream = Readable.from(exportTarStream(manifest, packages, now)).pipe(createGzip())
+  return new Response(Readable.toWeb(stream), {
+    status: 200,
+    headers: {
+      'content-type': 'application/gzip',
+      'content-disposition': `attachment; filename="${fileName}"`,
+      'cache-control': 'no-store',
+    },
+  })
+}
+
+/**
+ * Receive one export archive: validate it, unpack each plugin's package directory under the profile, and return the
+ * manifest rows with the directory that serves as the offline install fallback. The client installs through the
+ * pluginManager Remote so every install still gets the Host's own logs and change semantics.
+ */
+async function answerImport(request, ctx) {
+  const declared = Number(request.headers.get('content-length') ?? '0')
+  if (Number.isFinite(declared) && declared > MAX_IMPORT_BYTES) {
+    return json(413, { ok: false, code: 'too-large', message: '上传的归档超过大小上限' })
+  }
+  let buffer
+  try {
+    buffer = Buffer.from(await request.arrayBuffer())
+  } catch {
+    return json(400, { ok: false, code: 'bad-request', message: '无法读取上传的归档' })
+  }
+  if (buffer.length === 0) return json(400, { ok: false, code: 'bad-request', message: '上传的归档为空' })
+  if (buffer.length > MAX_IMPORT_BYTES) {
+    return json(413, { ok: false, code: 'too-large', message: '上传的归档超过大小上限' })
+  }
+  let parsed
+  try {
+    parsed = parseImportArchive(buffer, { maxUnpackedBytes: MAX_IMPORT_UNPACKED_BYTES, maxEntries: MAX_IMPORT_ENTRIES })
+  } catch (error) {
+    return json(400, { ok: false, code: 'bad-archive', message: messageOf(error) })
+  }
+  if (parsed.plugins.some(plugin => plugin.name === SELF)) {
+    return json(400, { ok: false, code: 'self-import', message: '归档不能包含正在运行的更新管理插件本身' })
+  }
+  const profileDirectory = profileDir(ctx)
+  if (profileDirectory === undefined) {
+    return json(503, { ok: false, code: 'no-profile', message: '找不到当前 profile 目录' })
+  }
+  const base = join(profileDirectory, IMPORT_DIR)
+  try {
+    await mkdir(base, { recursive: true })
+  } catch (error) {
+    return json(502, { ok: false, code: 'write-failed', message: `创建导入目录失败：${messageOf(error)}` })
+  }
+  const extracted = []
+  try {
+    for (const plugin of parsed.plugins) {
+      const safeName = plugin.name.replace(/[^A-Za-z0-9._-]/gu, '_').slice(0, 80)
+      const target = await mkdtemp(join(base, `pkg-${safeName}-`))
+      extracted.push(target)
+      for (const file of plugin.files) {
+        const destination = join(target, ...file.path.split('/'))
+        if (!destination.startsWith(target + sep)) throw new Error('归档中的文件路径越出了插件目录')
+        await mkdir(dirname(destination), { recursive: true })
+        const mode = (file.mode & 0o777) === 0 ? 0o644 : (file.mode & 0o777) | 0o200
+        await writeFile(destination, file.data, { mode, flag: 'wx' })
+      }
+    }
+  } catch (error) {
+    for (const target of extracted) {
+      try {
+        await rm(target, { recursive: true, force: true })
+      } catch {
+        // A leftover directory is harmless; the import itself already failed.
+      }
+    }
+    return json(502, { ok: false, code: 'write-failed', message: `写入导入文件失败：${messageOf(error)}` })
+  }
+  return json(200, {
+    ok: true,
+    plugins: parsed.plugins.map((plugin, index) => ({
+      name: plugin.name,
+      version: plugin.version,
+      source: plugin.source,
+      enabled: plugin.enabled,
+      rows: plugin.rows,
+      fallbackSpec: extracted[index],
+    })),
+  })
+}
+
+/**
+ * Absolute paths the profile's `file:`/`link:` dependencies reference. Such a dependency keeps its unpacked import
+ * directory alive, so the cleanup route must never remove one. An unreadable manifest returns undefined, which makes
+ * cleanup fail closed and remove nothing.
+ */
+async function localDependencyDirs(profileDirectory) {
+  let manifest
+  try {
+    manifest = JSON.parse(await readFile(join(profileDirectory, 'package.json'), 'utf8'))
+  } catch {
+    return undefined
+  }
+  const groups = manifest && typeof manifest === 'object'
+    ? [manifest.dependencies, manifest.optionalDependencies, manifest.devDependencies].filter(group => group && typeof group === 'object')
+    : []
+  const paths = []
+  for (const group of groups) {
+    for (const value of Object.values(group)) {
+      if (typeof value !== 'string') return undefined
+      const recorded = value.trim()
+      if (recorded === '') return undefined
+      const local = /^(?:file|link):(.*)$/su.exec(recorded)
+      if (local !== null) {
+        if (local[1] === '') return undefined
+        const target = local[1].replace(/^~(?=$|[\\/])/u, () => homedir())
+        const absolute = resolve(profileDirectory, target)
+        paths.push(absolute)
+        try {
+          paths.push(await realpath(absolute))
+        } catch {
+          // A missing target still counts as a reference so nothing is removed by mistake.
+        }
+        continue
+      }
+      const remote = /^(?:github|gitlab|bitbucket|gist):/iu.test(recorded)
+        || /^git(?:\+[a-z]+)?:\/\//iu.test(recorded)
+        || /^git@[^:]+:/iu.test(recorded)
+        || /^https?:\/\//iu.test(recorded)
+        || /^(?:npm|jsr):/iu.test(recorded)
+      const registry = /^[\s0-9A-Za-z.^~<>=*+|\-]+$/u.test(recorded) && /\d/u.test(recorded)
+      // An unrecognized value (a workspace:, catalog:, or bare path form we cannot map) fails closed so cleanup
+      // never removes a directory a local dependency still needs.
+      if (!remote && !registry) return undefined
+    }
+  }
+  return paths
+}
+
+/** Whether a path is one of the dependency directories or lies within/above one. */
+function referencesImportDir(candidate, referenced) {
+  return referenced.some(ref => ref === candidate || ref.startsWith(`${candidate}${sep}`) || candidate.startsWith(`${ref}${sep}`))
+}
+
+/**
+ * Remove unpacked import directories the client no longer needs. Only direct `pkg-*` children of the profile's
+ * `.dsh-plugin-imports/` are candidates, symlinks are refused, and any directory a `file:`/`link:` dependency points
+ * at is kept. The client calls this after cancelling a preview and for plugins installed from their source.
+ */
+async function answerImportCleanup(request, ctx) {
+  const { body, error } = await readJsonBody(request)
+  if (error !== undefined) return error
+  if (!body || !Array.isArray(body.dirs) || body.dirs.length > 100) {
+    return json(400, { ok: false, code: 'bad-request', message: '需要 dirs 参数（最多 100 项）' })
+  }
+  const profileDirectory = profileDir(ctx)
+  if (profileDirectory === undefined) {
+    return json(503, { ok: false, code: 'no-profile', message: '找不到当前 profile 目录' })
+  }
+  const base = resolve(profileDirectory, IMPORT_DIR)
+  let realBase
+  try {
+    realBase = await realpath(base)
+  } catch {
+    return json(200, { ok: true, removed: 0, kept: [], skipped: [] })
+  }
+  const referenced = await localDependencyDirs(profileDirectory)
+  if (referenced === undefined) {
+    return json(502, { ok: false, code: 'profile-unreadable', message: '无法读取 profile 依赖，为安全起见不清理导入目录' })
+  }
+  let removed = 0
+  const kept = []
+  const skipped = []
+  for (const raw of body.dirs) {
+    if (typeof raw !== 'string' || raw === '') {
+      skipped.push(String(raw))
+      continue
+    }
+    const candidate = resolve(raw)
+    if (dirname(candidate) !== base || !/^pkg-/u.test(basename(candidate))) {
+      skipped.push(raw)
+      continue
+    }
+    let info
+    try {
+      info = await lstat(candidate)
+    } catch (error) {
+      if (error && error.code === 'ENOENT') continue
+      skipped.push(raw)
+      continue
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      skipped.push(raw)
+      continue
+    }
+    let realCandidate
+    try {
+      realCandidate = await realpath(candidate)
+    } catch {
+      skipped.push(raw)
+      continue
+    }
+    if (dirname(realCandidate) !== realBase) {
+      skipped.push(raw)
+      continue
+    }
+    if (referencesImportDir(candidate, referenced) || referencesImportDir(realCandidate, referenced)) {
+      kept.push(raw)
+      continue
+    }
+    try {
+      await rm(candidate, { recursive: true, force: true })
+      removed += 1
+    } catch {
+      skipped.push(raw)
+    }
+  }
+  return json(200, { ok: true, removed, kept, skipped })
+}
+
+/**
+ * Restore exported row configuration after a plugin from the archive has been installed. Each row must belong to the
+ * installed bundle's declared rows; the current configEditor entry is then edited through DSH's own config path.
+ * Per-row failures are reported rather than aborting the remaining rows.
+ */
+async function answerImportConfig(request, ctx) {
+  const { body, error } = await readJsonBody(request, MAX_CONFIG_BYTES)
+  if (error !== undefined) return error
+  if (!body || !isPackageName(body.name)) {
+    return json(400, { ok: false, code: 'bad-request', message: '需要 name 与 rows 参数' })
+  }
+  const checked = validateRowConfigs(body.rows)
+  if (checked.error !== undefined) return json(400, { ok: false, code: 'bad-request', message: checked.error })
+  const manager = ctx.get('pluginManager')
+  if (manager === undefined || typeof manager.listBundles !== 'function') {
+    return json(503, { ok: false, code: 'no-plugin-manager', message: '当前 Host 没有插件管理服务，无法恢复配置' })
+  }
+  const editor = ctx.get('configEditor')
+  if (editor === undefined || typeof editor.configuration !== 'function' || typeof editor.editRow !== 'function') {
+    return json(503, { ok: false, code: 'no-config-editor', message: '当前 Host 没有插件配置服务，无法恢复配置' })
+  }
+  let bundles
+  let configuration
+  try {
+    bundles = await manager.listBundles()
+    configuration = editor.configuration()
+  } catch (error) {
+    return json(502, { ok: false, code: 'read-failed', message: `读取插件或配置失败：${messageOf(error)}` })
+  }
+  const bundle = (Array.isArray(bundles) ? bundles : []).find(item => item.name === body.name)
+  if (bundle === undefined || bundle.installed !== true) {
+    return json(409, { ok: false, code: 'not-installed', message: `插件 ${body.name} 尚未安装，无法恢复配置` })
+  }
+  const bundleRows = Array.isArray(bundle.rows) ? bundle.rows : []
+  const entries = new Map()
+  for (const item of configuration) {
+    const options = item && item.entry && item.entry.options
+    if (!options || typeof options.id !== 'string' || typeof options.name !== 'string') continue
+    entries.set(`${options.id}\u0000${options.name}`, item.entry)
+  }
+  let applied = 0
+  const skipped = []
+  const errors = []
+  for (const row of checked.rows) {
+    const owned = bundleRows.some(bundleRow => bundleRow && bundleRow.rowId === row.id
+      && (bundleRow.moduleName === undefined || bundleRow.moduleName === row.name))
+    if (!owned) {
+      skipped.push({ id: row.id, reason: 'not-owned' })
+      continue
+    }
+    const entry = entries.get(`${row.id}\u0000${row.name}`)
+    if (entry === undefined) {
+      skipped.push({ id: row.id, reason: 'row-not-active' })
+      continue
+    }
+    try {
+      await editor.editRow(entry, () => structuredClone(row.config))
+      applied += 1
+    } catch (error) {
+      errors.push({ id: row.id, message: messageOf(error) })
+    }
+  }
+  return json(200, { ok: true, applied, skipped, errors })
 }
 
 /* ---------------------------------------------------------------- settings */
@@ -693,16 +1264,6 @@ async function fetchJson(url, maxBytes = MAX_JSON_BYTES) {
   return JSON.parse(text)
 }
 
-/** Whether a string is a plausible npm package name (scoped or plain). */
-function isPackageName(value) {
-  return typeof value === 'string' && /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(value) && value.length <= 214
-}
-
-/** Whether a string looks like a version. */
-function isVersion(value) {
-  return typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(value)
-}
-
 /** One cached answer, or undefined when absent or expired. */
 function readCache(key) {
   const hit = summaryCache.get(key)
@@ -737,5 +1298,9 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Pure helpers exported for the Host unit tests. */
-export { changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isUsableBaseUrl, isVersion, keyFingerprint, readJsonBody, versionOfTag }
+/** Pure helpers and route handlers exported for the Host unit tests. */
+export {
+  answerExport, answerImport, answerImportCleanup, answerImportConfig,
+  changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isUsableBaseUrl, isVersion,
+  keyFingerprint, readJsonBody, versionOfTag,
+}
