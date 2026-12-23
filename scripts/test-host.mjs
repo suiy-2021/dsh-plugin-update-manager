@@ -11,9 +11,8 @@ import { lstat, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  answerExport, answerImport, answerImportCleanup, answerImportConfig,
-  changelogSection, chatEndpoint, compareVersions, githubRepo, isPackageName, isPrivateEndpoint, isUsableBaseUrl, isVersion,
-  keyFingerprint, readJsonBody, versionOfTag,
+  answerExport, answerImport, answerImportCleanup, answerImportConfig, answerNotes,
+  changelogSection, compareVersions, githubRepo, isPackageName, isVersion, readJsonBody, versionOfTag,
 } from '../index.js'
 import {
   ARCHIVE_FORMAT, ARCHIVE_VERSION, exportableInstallSource, isJsonValue, parseImportArchive, parseTar, rowsForBundle,
@@ -27,6 +26,7 @@ test('compareVersions orders releases and prereleases', () => {
   assert.ok(compareVersions('1.0.0-rc.1', '1.0.0') < 0)
   assert.ok(compareVersions('1.0.0-beta.2', '1.0.0-beta.10') < 0)
   assert.ok(compareVersions('1.2', '1.10') < 0)
+  assert.equal(compareVersions('1.0.0+build.1', '1.0.0+build.2'), 0)
 })
 
 test('githubRepo accepts the common manifest forms', () => {
@@ -43,6 +43,7 @@ test('versionOfTag keeps only the version', () => {
   assert.equal(versionOfTag('v0.4.9'), '0.4.9')
   assert.equal(versionOfTag('release-0.4.9'), '0.4.9')
   assert.equal(versionOfTag('v1.2.3-beta.1'), '1.2.3-beta.1')
+  assert.equal(versionOfTag('v1.2.3+build.1'), '1.2.3+build.1')
   assert.equal(versionOfTag('nightly'), undefined)
 })
 
@@ -52,48 +53,6 @@ test('changelogSection extracts a named section, with or without a colon', () =>
   assert.equal(changelogSection('## Changelog:\n- two'), '## Changelog:\n- two')
   assert.equal(changelogSection('### 更新日志\n- 中文'), '### 更新日志\n- 中文')
   assert.equal(changelogSection('no section here'), '')
-})
-
-test('isPrivateEndpoint covers loopback, private ranges, and IPv6 literals', () => {
-  for (const url of [
-    'http://127.0.0.1/', 'http://10.1.2.3/', 'http://172.16.0.1/', 'http://172.31.255.1/',
-    'http://192.168.1.1/', 'http://100.64.0.1/', 'http://169.254.1.1/', 'http://0.0.0.0/',
-    'http://localhost:8080/', 'http://box.local/',
-    'http://[::1]/', 'http://[::]/', 'http://[::2]/', 'http://[fe80::1]/', 'http://[fd00::1]/',
-    'http://[::ffff:127.0.0.1]/', 'http://[::7f00:1]/', 'http://[::ffff:0:7f00:1]/',
-    'http://[2002:7f00:1::]/', 'http://[64:ff9b::7f00:1]/',
-  ]) {
-    assert.equal(isPrivateEndpoint(url), true, url)
-  }
-  for (const url of [
-    'https://api.deepseek.com/v1', 'https://api.openai.com/v1', 'https://fdic.gov/',
-    'http://172.32.0.1/', 'http://192.169.0.1/', 'http://11.0.0.1/',
-  ]) {
-    assert.equal(isPrivateEndpoint(url), false, url)
-  }
-})
-
-test('isUsableBaseUrl accepts only https on public hosts', () => {
-  assert.equal(isUsableBaseUrl('https://api.deepseek.com/v1'), true)
-  assert.equal(isUsableBaseUrl('https://api.example.com/v1'), true)
-  assert.equal(isUsableBaseUrl('http://api.example.com/v1'), false)
-  assert.equal(isUsableBaseUrl('https://127.0.0.1/v1'), false)
-  assert.equal(isUsableBaseUrl('https://[::1]/v1'), false)
-  assert.equal(isUsableBaseUrl('not a url'), false)
-})
-
-test('chatEndpoint normalises the configured base URL', () => {
-  assert.equal(chatEndpoint('https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1/chat/completions')
-  assert.equal(chatEndpoint('https://api.deepseek.com/v1/'), 'https://api.deepseek.com/v1/chat/completions')
-  assert.equal(chatEndpoint('https://host/v1/chat/completions'), 'https://host/v1/chat/completions')
-})
-
-test('keyFingerprint is stable, short, and key-dependent', () => {
-  const first = keyFingerprint('sk-test-value')
-  assert.equal(first, keyFingerprint('sk-test-value'))
-  assert.notEqual(first, keyFingerprint('sk-other-value'))
-  assert.equal(first.length, 16)
-  assert.match(first, /^[0-9a-f]+$/u)
 })
 
 test('readJsonBody handles empty, invalid, oversized, and valid bodies', async () => {
@@ -112,6 +71,69 @@ test('readJsonBody handles empty, invalid, oversized, and valid bodies', async (
   assert.equal(valid.body.name, 'dsh-pet')
 })
 
+test('answerNotes returns the fetched release notes verbatim', async () => {
+  const originalFetch = globalThis.fetch
+  const requested = []
+  globalThis.fetch = async (url) => {
+    requested.push(String(url))
+    if (String(url).startsWith('https://registry.npmjs.org/')) {
+      return new Response(JSON.stringify({
+        name: 'demo-plugin',
+        repository: { type: 'git', url: 'https://github.com/o/r.git' },
+        readme: '# Demo\n\n## Changelog\n- readme fallback\n',
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify([
+      { tag_name: 'v2.0.0', body: '## Changes\n- second' },
+      { tag_name: 'v1.5.0', body: '- first' },
+      { tag_name: 'v1.0.0', body: '- old' },
+    ]), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    const response = await answerNotes(new Request('http://x/', {
+      method: 'POST', body: JSON.stringify({ name: 'demo-plugin', from: '1.0.0', to: '2.0.0' }),
+    }))
+    assert.equal(response.status, 200)
+    const payload = await response.json()
+    assert.equal(payload.ok, true)
+    assert.equal(payload.source, 'github-release')
+    assert.match(payload.text, /## 1\.5\.0/u)
+    assert.match(payload.text, /## 2\.0\.0/u)
+    assert.doesNotMatch(payload.text, /## 1\.0\.0/u)
+    assert.ok(payload.notesChars > 0)
+    assert.ok(requested.some(url => url.includes('/releases?per_page=30')))
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('answerNotes rejects missing parameters and reports no notes', async () => {
+  const bad = await answerNotes(new Request('http://x/', {
+    method: 'POST', body: JSON.stringify({ name: 'demo-plugin' }),
+  }))
+  assert.equal(bad.status, 400)
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://registry.npmjs.org/')) {
+      return new Response(JSON.stringify({
+        name: 'empty-plugin',
+        repository: { url: 'https://github.com/o/none' },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    const response = await answerNotes(new Request('http://x/', {
+      method: 'POST', body: JSON.stringify({ name: 'empty-plugin', from: '1.0.0', to: '2.0.0' }),
+    }))
+    const payload = await response.json()
+    assert.equal(payload.ok, false)
+    assert.equal(payload.code, 'no-notes')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 test('isPackageName and isVersion validate request parameters', () => {
   assert.equal(isPackageName('dsh-pet'), true)
   assert.equal(isPackageName('@scope/name'), true)
@@ -119,7 +141,82 @@ test('isPackageName and isVersion validate request parameters', () => {
   assert.equal(isPackageName('bad name'), false)
   assert.equal(isVersion('0.4.9'), true)
   assert.equal(isVersion('0.4.9-rc.1'), true)
+  assert.equal(isVersion('0.4.9+build.1'), true)
   assert.equal(isVersion('0.4'), false)
+})
+
+test('answerNotes falls back to the README changelog when no release is usable', async () => {
+  const originalFetch = globalThis.fetch
+  const requested = []
+  globalThis.fetch = async (url) => {
+    requested.push(String(url))
+    return new Response(JSON.stringify({
+      name: 'readme-only-plugin',
+      readme: '# Demo\n\n## Changelog\n- readme only\n\n## License\nMIT',
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  try {
+    const response = await answerNotes(new Request('http://x/', {
+      method: 'POST', body: JSON.stringify({ name: 'readme-only-plugin', from: '1.0.0', to: '2.0.0' }),
+    }))
+    const payload = await response.json()
+    assert.equal(payload.ok, true)
+    assert.equal(payload.source, 'readme-changelog')
+    assert.match(payload.text, /- readme only/u)
+    assert.doesNotMatch(payload.text, /## License/u)
+    assert.equal(requested.some(url => url.includes('api.github.com')), false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('answerNotes caches repeated range requests', async () => {
+  const originalFetch = globalThis.fetch
+  let releaseCalls = 0
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://registry.npmjs.org/')) {
+      return new Response(JSON.stringify({
+        name: 'cached-plugin',
+        repository: { type: 'git', url: 'https://github.com/o/cached.git' },
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    releaseCalls += 1
+    return new Response(JSON.stringify([{ tag_name: 'v2.0.0', body: '- cached notes' }]), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+  }
+  try {
+    const ask = () => answerNotes(new Request('http://x/', {
+      method: 'POST', body: JSON.stringify({ name: 'cached-plugin', from: '1.0.0', to: '2.0.0' }),
+    }))
+    const first = await (await ask()).json()
+    const second = await (await ask()).json()
+    assert.deepEqual(second, first)
+    assert.equal(first.source, 'github-release')
+    assert.equal(releaseCalls, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('answerNotes reports a failed fetch and rejects invalid versions', async () => {
+  const bad = await answerNotes(new Request('http://x/', {
+    method: 'POST', body: JSON.stringify({ name: 'broken-plugin', from: '1.0', to: '2.0.0' }),
+  }))
+  assert.equal(bad.status, 400)
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response('boom', { status: 500, headers: { 'content-type': 'text/plain' } })
+  try {
+    const response = await answerNotes(new Request('http://x/', {
+      method: 'POST', body: JSON.stringify({ name: 'broken-plugin', from: '1.0.0', to: '2.0.0' }),
+    }))
+    assert.equal(response.status, 502)
+    const payload = await response.json()
+    assert.equal(payload.ok, false)
+    assert.equal(payload.code, 'notes-failed')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 /* ----------------------------------------------------------- export/import */

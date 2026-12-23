@@ -27,7 +27,7 @@ export function isPackageName(value) {
 
 /** Whether a string looks like a version. */
 export function isVersion(value) {
-  return typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(value)
+  return typeof value === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u.test(value)
 }
 
 /**

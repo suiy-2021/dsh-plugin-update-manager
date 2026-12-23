@@ -16,9 +16,7 @@ window.__ModuleLoader__.load({
     const NS = 'dshUpdateAll'
 
     /** Host routes: same-origin relative URLs, so the browser attaches its DSH cookie automatically. */
-    const SUMMARY_ROUTE = 'api/plugin-update-manager/summary'
-    const CONFIG_ROUTE = 'api/plugin-update-manager/config'
-    const TEST_ROUTE = 'api/plugin-update-manager/test'
+    const NOTES_ROUTE = 'api/plugin-update-manager/notes'
     const EXPORT_ROUTE = 'api/plugin-update-manager/export'
     const IMPORT_ROUTE = 'api/plugin-update-manager/import'
     const IMPORT_CONFIG_ROUTE = 'api/plugin-update-manager/import-config'
@@ -224,51 +222,13 @@ window.__ModuleLoader__.load({
       unknown: '未知错误',
       errorLoad: '读取插件列表失败：{reason}',
       note: '更新通过 dsh 插件管理器执行：先移除已安装版本，再安装目标版本；失败时会重新装回原版本。',
-      settings: '摘要设置',
-      settingsTitle: '更新摘要',
-      settingsIntro: '检查到新版本后，用可配置的模型 API 抓取并总结更新说明，显示在插件下方。',
-      settingsEnabled: '启用摘要',
-      settingsBaseUrl: 'API 地址',
-      settingsModel: '模型',
-      settingsApiKey: 'API Key',
-      settingsKeySet: '已保存：{masked}（留空保持不变）',
-      settingsKeySaved: '已配置',
-      settingsSavedHint: '当前保存：{baseUrl} · {model} · {key}',
-      settingsBaseRejected: '已保存的 API 地址不再被允许（仅支持 https 且不能是回环或内网地址），请重新填写并保存。',
-      settingsDirty: '有未保存的修改',
-      settingsEmptyHint: 'API 地址与模型留空表示保持原值；清除已保存的密钥请用「清除密钥」。',
-      keyReady: '密钥已配置',
-      keyReadyWithSource: '密钥来自{source}',
-      sourceSavedKey: '已保存的密钥',
-      sourceDraftKey: '表单里填写的密钥',
-      sourceDotEnv: '.env 文件中的密钥',
-      sourceEnvironment: '环境变量中的密钥',
-      sourceUnknown: '已保存的凭据',
-      keyMissing: '未配置密钥',
-      settingsKeyUnset: '填写后保存到 dsh 凭据',
-      settingsClearKey: '清除密钥',
-      settingsKeyCleared: '已清除保存的密钥',
-      settingsKeyClearedEnv: '已移除自定义密钥；当前改用{source}中的密钥。',
-      settingsNoOwnKey: '当前没有保存自定义密钥；摘要使用{source}中的密钥，无法在此清除。',
-      settingsTest: '测试连接',
-      settingsTesting: '测试中…',
-      settingsTestOk: '连接成功（{ms} ms，使用{source}）：{reply}',
-      settingsTestFailed: '测试失败：{reason}',
-      settingsSave: '保存',
-      settingsCancel: '取消',
-      settingsSaved: '摘要设置已保存',
-      settingsFailed: '保存失败：{reason}',
-      settingsUnavailable: '当前 Host 没有提供摘要服务（可能不是 Web 环境）。',
-      summaryLoading: '正在生成更新摘要…',
-      summaryFailed: '摘要生成失败：{reason}',
-      summaryNone: '未找到该版本的更新说明。',
-      summarySource: '来源：{source}',
+      notesLoading: '正在获取更新说明…',
+      notesFailed: '获取更新说明失败：{reason}',
+      notesNone: '未找到该版本的更新说明。',
+      notesSource: '来源：{source}',
       sourceGithub: 'GitHub Releases',
       sourceReadme: 'README 更新日志',
-      summaryRetry: '重试摘要',
-      settingsUnauthorized: '需要登录当前 DSH 才能使用摘要（页面凭证缺失或已过期）。',
-      settingsHostError: '摘要服务请求失败（HTTP {status}）：{detail}',
-      settingsNetworkError: '无法连接摘要服务：{reason}',
+      notesRetry: '重试获取',
       exportSelected: '导出所选',
       exporting: '正在打包导出…',
       exportNothing: '请先勾选要导出的插件',
@@ -351,51 +311,13 @@ window.__ModuleLoader__.load({
       unknown: 'Unknown error',
       errorLoad: 'Reading the plugin list failed: {reason}',
       note: 'Updates run through the dsh plugin manager: the installed version is removed, the target is installed, and a failed target restores the previous version.',
-      settings: 'Summary settings',
-      settingsTitle: 'Release summaries',
-      settingsIntro: 'After a newer version is found, a configurable model API fetches and summarizes its release notes under the plugin.',
-      settingsEnabled: 'Enable summaries',
-      settingsBaseUrl: 'API base URL',
-      settingsModel: 'Model',
-      settingsApiKey: 'API key',
-      settingsKeySet: 'Saved: {masked} (leave blank to keep it)',
-      settingsKeySaved: 'configured',
-      settingsSavedHint: 'Saved now: {baseUrl} · {model} · {key}',
-      settingsBaseRejected: 'The saved API URL is no longer allowed (https only, no loopback or private address). Enter a new one and save.',
-      settingsDirty: 'Unsaved changes',
-      settingsEmptyHint: 'A blank API URL or model keeps the saved value; use Clear key to remove a stored key.',
-      keyReady: 'key configured',
-      keyReadyWithSource: 'key from {source}',
-      sourceSavedKey: 'the saved key',
-      sourceDraftKey: 'the key typed in the form',
-      sourceDotEnv: 'the .env file',
-      sourceEnvironment: 'the environment',
-      sourceUnknown: 'the saved credential',
-      keyMissing: 'no key',
-      settingsKeyUnset: 'Saved to dsh credentials when filled',
-      settingsClearKey: 'Clear key',
-      settingsKeyCleared: 'Stored key cleared',
-      settingsKeyClearedEnv: 'The custom key is removed; the key now comes from {source}.',
-      settingsNoOwnKey: 'No custom key is stored; summaries use the key from {source}, which cannot be cleared here.',
-      settingsTest: 'Test connection',
-      settingsTesting: 'Testing…',
-      settingsTestOk: 'Connected ({ms} ms, using {source}): {reply}',
-      settingsTestFailed: 'Test failed: {reason}',
-      settingsSave: 'Save',
-      settingsCancel: 'Cancel',
-      settingsSaved: 'Summary settings saved',
-      settingsFailed: 'Saving failed: {reason}',
-      settingsUnavailable: 'This Host does not serve summaries (the page may not be running on Web).',
-      summaryLoading: 'Generating a release summary…',
-      summaryFailed: 'Summary failed: {reason}',
-      summaryNone: 'No release notes were found for this version.',
-      summarySource: 'Source: {source}',
+      notesLoading: 'Fetching release notes…',
+      notesFailed: 'Fetching release notes failed: {reason}',
+      notesNone: 'No release notes were found for this version.',
+      notesSource: 'Source: {source}',
       sourceGithub: 'GitHub Releases',
       sourceReadme: 'README changelog',
-      summaryRetry: 'Retry summary',
-      settingsUnauthorized: 'This page needs an authenticated DSH session to use summaries.',
-      settingsHostError: 'Serving summaries failed (HTTP {status}): {detail}',
-      settingsNetworkError: 'Cannot reach the summary service: {reason}',
+      notesRetry: 'Retry',
       exportSelected: 'Export selected',
       exporting: 'Packing export…',
       exportNothing: 'Select plugins to export first',
@@ -430,15 +352,6 @@ window.__ModuleLoader__.load({
       importDisabled: 'Disabled',
       noImportPlugins: 'The archive contains no plugins',
       transferNote: 'Export and import carry plugin files and this profile’s row configuration. Keys in the credential store do not travel in the archive; values written into plugin row configuration are exported as-is.',
-    }
-
-    /** Human text for where the API key resolves from, so clear/status hints never assume DeepSeek. */
-    function sourceLabel(t, source) {
-      if (source === 'file') return t('sourceSavedKey')
-      if (source === 'draft') return t('sourceDraftKey')
-      if (source === 'project-env' || source === 'user-env') return t('sourceDotEnv')
-      if (source === 'env') return t('sourceEnvironment')
-      return t('sourceUnknown')
     }
 
     /* ----------------------------------------------------------------- styles */
@@ -486,17 +399,9 @@ window.__ModuleLoader__.load({
       failure: { color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere', margin: 0 },
       warn: { color: 'var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary))', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere', margin: 0 },
       ok: { color: 'var(--dsw-alias-state-success-primary)', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere', margin: 0 },
-      summary: { margin: '4px 0 0', fontSize: '12.5px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
-      settingsPanel: {
-        display: 'flex', flexDirection: 'column', gap: '10px', padding: '14px 16px', borderRadius: 'var(--dsw-radius-lg)',
-        border: '0.5px solid var(--dsw-alias-border-l3)', background: 'var(--dsw-alias-bg-layer-2)',
-      },
-      field: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
-      label: { fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)', minWidth: '72px' },
-      input: {
-        flex: '1 1 220px', minWidth: '160px', height: '30px', padding: '0 10px', boxSizing: 'border-box',
-        borderRadius: '6px', border: '0.5px solid var(--dsw-alias-border-l3)', background: 'transparent',
-        color: 'var(--dsw-alias-label-primary)', fontSize: '13px',
+      notes: {
+        margin: '4px 0 0', fontSize: '12.5px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)',
+        whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '240px', overflowY: 'auto',
       },
       notice: { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere' },
       noticeError: { margin: 0, color: 'var(--dsw-alias-state-error-primary)', fontSize: '12px', lineHeight: '18px', overflowWrap: 'anywhere' },
@@ -520,7 +425,7 @@ window.__ModuleLoader__.load({
     }
 
     /** One plugin row: what it is, which versions it moves between, how far its update got, and whether it is selected. */
-    function Row({ row, t, onRetry, onRetrySummary, busy, selected, onToggle }) {
+    function Row({ row, t, onRetry, onRetryNotes, busy, selected, onToggle }) {
       const result = row.result
       const candidate = row.candidate
       const check = row.check || { state: 'pending' }
@@ -542,34 +447,34 @@ window.__ModuleLoader__.load({
         ? result.detail
         : check.state === 'failed' ? check.detail : undefined
       const builds = result && result.pendingBuilds
-      const summary = row.summary
+      const notes = row.notes
       return h('li', { style: css.card },
         h('div', { style: css.main },
           h('span', { style: css.name }, row.title || row.name),
           h('span', { style: css.meta }, row.title ? row.name : row.description || ''),
           versions,
-          summary && summary.phase === 'loading' ? h('p', { style: css.meta }, t('summaryLoading')) : null,
-          summary && summary.phase === 'ready'
+          notes && notes.phase === 'loading' ? h('p', { style: css.meta }, t('notesLoading')) : null,
+          notes && notes.phase === 'ready'
             ? h('div', null,
-              h('p', { style: css.summary }, summary.text),
-              summary.source
-                ? h('p', { style: css.meta }, t('summarySource', {
-                  source: summary.source === 'github-release' ? t('sourceGithub') : t('sourceReadme'),
+              h('p', { style: css.notes }, notes.text),
+              notes.source
+                ? h('p', { style: css.meta }, t('notesSource', {
+                  source: notes.source === 'github-release' ? t('sourceGithub') : t('sourceReadme'),
                 }))
                 : null,
             )
             : null,
-          summary && summary.phase === 'failed'
+          notes && notes.phase === 'failed'
             ? h('p', { style: css.meta },
-              t('summaryFailed', { reason: summary.reason }),
+              t('notesFailed', { reason: notes.reason }),
               ' ',
               h('button', {
                 type: 'button', style: { ...css.button, height: '22px', padding: '0 8px' }, disabled: busy,
-                onClick: () => { if (onRetrySummary) onRetrySummary(row) },
-              }, t('summaryRetry')),
+                onClick: () => { if (onRetryNotes) onRetryNotes(row) },
+              }, t('notesRetry')),
             )
             : null,
-          summary && summary.phase === 'none' ? h('p', { style: css.meta }, t('summaryNone')) : null,
+          notes && notes.phase === 'none' ? h('p', { style: css.meta }, t('notesNone')) : null,
           reason ? h('p', { style: css.failure }, reason) : null,
           check.state === 'not-updatable' ? h('p', { style: css.meta }, t('notRegistryDetail')) : null,
           result && result.status === 'failed' && result.restored ? h('p', { style: css.meta }, t('restored')) : null,
@@ -595,93 +500,6 @@ window.__ModuleLoader__.load({
             style: { ...css.checkbox, ...(busy ? css.disabled : {}) },
             onChange: event => { onToggle(row.name, event.target.checked) },
           }),
-        ),
-      )
-    }
-
-    /** The summary settings form: enable, endpoint, model, and an optional new API key. */
-    function SettingsPanel({ t, draft, saving, testing, testResult, message, onChange, onSave, onCancel, onTest, onClearKey, config }) {
-      const unavailable = Boolean(config && config.unavailable === true)
-      const busy = saving || testing || unavailable
-      const keyHint = config && config.hasKey
-        ? t('settingsKeySet', { masked: config.keyMasked || t('settingsKeySaved') })
-        : t('settingsKeyUnset')
-      const field = (label, control) => h('div', { style: css.field },
-        h('span', { style: css.label }, label), control)
-      const inputStyle = unavailable ? { ...css.input, ...css.disabled } : css.input
-      const dirty = Boolean(draft.enabled) !== Boolean(config && config.enabled)
-        || String(draft.baseUrl ?? '') !== String(config && config.baseUrl || '')
-        || String(draft.model ?? '') !== String(config && config.model || '')
-        || String(draft.apiKey ?? '') !== ''
-      return h('div', { style: css.settingsPanel, 'data-dsh-update-settings': '' },
-        h('div', { style: css.field },
-          h('span', { style: css.title }, t('settingsTitle')),
-          h('span', { style: css.meta }, t('settingsIntro')),
-        ),
-        config && config.unavailable !== true
-          ? h('p', { style: css.meta }, t('settingsSavedHint', {
-            baseUrl: config.baseUrl || '-',
-            model: config.model || '-',
-            key: config.hasKey ? t('keyReadyWithSource', { source: sourceLabel(t, config.keySource) }) : t('keyMissing'),
-          }))
-          : null,
-        config && config.warning === 'saved-base-url-rejected'
-          ? h('p', { style: css.warn, role: 'alert' }, t('settingsBaseRejected'))
-          : null,
-        dirty ? h('p', { style: css.warn, role: 'status' }, t('settingsDirty')) : null,
-        h('label', { style: css.selectAll },
-          h('input', {
-            type: 'checkbox', checked: Boolean(draft.enabled), 'aria-label': t('settingsEnabled'), style: { ...css.checkbox, ...(unavailable ? css.disabled : {}) },
-            disabled: unavailable,
-            onChange: event => { onChange({ enabled: event.target.checked }) },
-          }),
-          h('span', null, t('settingsEnabled')),
-        ),
-        field(t('settingsBaseUrl'),
-          h('input', {
-            type: 'text', value: draft.baseUrl ?? '', style: inputStyle, spellCheck: false,
-            'aria-label': t('settingsBaseUrl'),
-            onChange: event => { onChange({ baseUrl: event.target.value }) },
-          })),
-        field(t('settingsModel'),
-          h('input', {
-            type: 'text', value: draft.model ?? '', style: inputStyle, spellCheck: false,
-            'aria-label': t('settingsModel'),
-            onChange: event => { onChange({ model: event.target.value }) },
-          })),
-        field(t('settingsApiKey'),
-          h('input', {
-            type: 'password', value: draft.apiKey ?? '', style: inputStyle, placeholder: keyHint,
-            autoComplete: 'new-password', 'aria-label': t('settingsApiKey'),
-            onChange: event => { onChange({ apiKey: event.target.value }) },
-          })),
-        h('p', { style: css.meta }, t('settingsEmptyHint')),
-        message ? h('p', { style: css.warn, role: 'status' }, message) : null,
-        testResult
-          ? h('p', { style: testResult.ok ? css.ok : css.warn, role: 'status' },
-            testResult.ok
-              ? t('settingsTestOk', { ms: testResult.latencyMs, reply: testResult.reply, source: sourceLabel(t, testResult.keySource) })
-              : t('settingsTestFailed', { reason: testResult.message }))
-          : null,
-        h('div', { style: css.footer },
-          config && config.hasKey === true
-            ? h('button', {
-              type: 'button', style: { ...css.button, height: '28px' }, disabled: busy,
-              onClick: onClearKey,
-            }, t('settingsClearKey'))
-            : null,
-          h('button', {
-            type: 'button', style: { ...css.button, height: '28px' }, disabled: busy,
-            onClick: onTest,
-          }, testing ? t('settingsTesting') : t('settingsTest')),
-          h('button', {
-            type: 'button', style: { ...css.button, height: '28px' }, disabled: saving || testing,
-            onClick: onCancel,
-          }, t('settingsCancel')),
-          h('button', {
-            type: 'button', style: { ...css.button, ...css.primary, height: '28px' }, disabled: busy,
-            onClick: onSave,
-          }, t('settingsSave')),
         ),
       )
     }
@@ -877,10 +695,6 @@ window.__ModuleLoader__.load({
                 if (file) actions.prepareImport(file)
               },
             }),
-            h('button', {
-              type: 'button', style: css.button,
-              onClick: () => { actions.openSettings() },
-            }, t('settings')),
           ),
         ),
         state.notice
@@ -900,25 +714,9 @@ window.__ModuleLoader__.load({
             onRetry: (name, builds) => { actions.retryImport(name, builds) },
           })
           : null,
-        state.settings && state.settings.open
-          ? h(SettingsPanel, {
-            t,
-            draft: state.settings.draft || {},
-            saving: Boolean(state.settings.saving),
-            testing: Boolean(state.settings.testing),
-            testResult: state.settings.testResult,
-            message: state.settings.message,
-            config: state.config,
-            onChange: patch => { actions.updateDraft(patch) },
-            onSave: () => { actions.saveSettings() },
-            onTest: () => { actions.testSettings() },
-            onClearKey: () => { actions.clearKey() },
-            onCancel: () => { actions.closeSettings() },
-          })
-          : null,
         h('p', {
           style: summaryError ? css.statusError : css.status,
-          'data-dsh-update-summary': '', role: 'status', 'aria-live': 'polite',
+          'data-dsh-update-status': '', role: 'status', 'aria-live': 'polite',
         }, checkedAt && state.phase === 'ready' ? `${summary} · ${checkedAt}` : summary),
         state.phase === 'ready' && doneCount + failCount > 0
           ? h('p', { style: css.status }, [doneCount > 0 ? t('doneCount', { count: doneCount }) : '', failCount > 0 ? t('failCount', { count: failCount }) : ''].filter(Boolean).join(' · '))
@@ -932,7 +730,7 @@ window.__ModuleLoader__.load({
             selected: isSelected(row),
             onToggle: (name, checked) => { actions.toggle(name, checked) },
             onRetry: (target, builds) => { actions.retry(target, builds) },
-            onRetrySummary: target => { actions.summaryRetry(target) },
+            onRetryNotes: target => { actions.notesRetry(target) },
           })))
           : null,
         rows.length > 0
@@ -973,7 +771,7 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-plugin-update-manager: dictionaries')
       const t = ctx.locale.bind(NS)
       const store = createStore({
-        phase: 'idle', error: undefined, rows: [], running: null, selection: {}, config: undefined, settings: { open: false },
+        phase: 'idle', error: undefined, rows: [], running: null, selection: {},
         exporting: false, notice: undefined, importOp: undefined,
       })
       const actions = createActions(ctx, store, t)
@@ -982,7 +780,7 @@ window.__ModuleLoader__.load({
           ctx.remote.$on('plugin-manager/update-state', progress => { actions.progress(progress) }),
           ctx.on('connection/reset', () => {
             store.set({
-              phase: 'idle', error: undefined, rows: [], running: null, selection: {}, settings: { open: false },
+              phase: 'idle', error: undefined, rows: [], running: null, selection: {},
               exporting: false, notice: undefined, importOp: undefined,
             })
             actions.reenter()
@@ -1000,7 +798,7 @@ window.__ModuleLoader__.load({
     function createActions(ctx, store, t) {
       let entered = false
       let generation = 0
-      let summaryGeneration = 0
+      let notesGeneration = 0
       let currentRequestId
 
       /** Whether an update, export, or import currently owns the action channel. */
@@ -1102,7 +900,7 @@ window.__ModuleLoader__.load({
               candidate: undefined,
               check: { state: 'pending' },
               updating: false,
-              summary: undefined,
+              notes: undefined,
               result: old ? old.result : undefined,
             }
           })
@@ -1116,8 +914,8 @@ window.__ModuleLoader__.load({
        */
       async function check(force = false) {
         const run = ++generation
-        summaryGeneration += 1
-        store.set({ ...store.get(), phase: 'checking', checkedAt: undefined, rows: store.get().rows.map(row => ({ ...row, summary: undefined, candidate: undefined })) })
+        notesGeneration += 1
+        store.set({ ...store.get(), phase: 'checking', checkedAt: undefined, rows: store.get().rows.map(row => ({ ...row, notes: undefined, candidate: undefined })) })
         const rows = store.get().rows.slice()
         let cursor = 0
         const checkOne = async (row) => {
@@ -1165,7 +963,7 @@ window.__ModuleLoader__.load({
         await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, rows.length) }, worker))
         if (run === generation) {
           store.set({ ...store.get(), phase: 'ready', checkedAt: Date.now() })
-          runSummaries().catch(() => {})
+          runNotes().catch(() => {})
         }
       }
 
@@ -1577,240 +1375,66 @@ window.__ModuleLoader__.load({
         await cleanupImportDirs(op.plugins.map(plugin => plugin.fallbackSpec))
       }
 
-      /** Read the summary settings from the Host; a missing route leaves summaries unavailable. */
-      async function loadConfig() {
-        try {
-          const response = await hostFetch(CONFIG_ROUTE, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: '{}',
-            signal: AbortSignal.timeout(15000),
-          })
-          const payload = await response.json().catch(() => undefined)
-          if (response.ok && payload && payload.ok === true) {
-            store.set({ ...store.get(), config: payload })
-            return payload
-          }
-          if (response.status === 401 || response.status === 403) {
-            store.set({ ...store.get(), config: { unavailable: true, code: 'unauthorized' } })
-            return undefined
-          }
-          const detail = await response.text().catch(() => '')
-          store.set({
-            ...store.get(),
-            config: { unavailable: true, code: 'http', status: response.status, detail: detail.slice(0, 160) },
-          })
-          return undefined
-        } catch (error) {
-          // The Host route may be absent outside the Web composition; the settings form explains it.
-          store.set({ ...store.get(), config: { unavailable: true, code: 'network', detail: messageOf(error) } })
-          return undefined
-        }
-      }
-
-      /** Open the settings form, prefilled from the Host's current settings. */
-      async function openSettings() {
-        let config = store.get().config
-        if (!config || config.unavailable === true) config = await loadConfig()
-        const unavailable = !config || config.unavailable === true
-        const draft = unavailable
-          ? { enabled: false, baseUrl: '', model: '', apiKey: '' }
-          : { enabled: config.enabled === true, baseUrl: config.baseUrl ?? '', model: config.model ?? '', apiKey: '' }
-        store.set({
-          ...store.get(),
-          settings: {
-            open: true, draft, saving: false,
-            message: unavailable
-              ? config && config.code === 'unauthorized'
-                ? t('settingsUnauthorized')
-                : config && config.code === 'http'
-                  ? t('settingsHostError', { status: config.status, detail: config.detail || '-' })
-                  : config && config.code === 'network'
-                    ? t('settingsNetworkError', { reason: config.detail })
-                    : t('settingsUnavailable')
-              : undefined,
-          },
-        })
-      }
-
-      /** Close the settings form without saving. */
-      function closeSettings() {
-        store.set({ ...store.get(), settings: { open: false } })
-      }
-
-      /** Merge one field into the open settings draft. */
-      function updateDraft(patch) {
-        const settings = store.get().settings
-        store.set({
-          ...store.get(),
-          settings: { ...settings, message: undefined, draft: { ...(settings.draft || {}), ...patch } },
-        })
-      }
-
-      /** Save the settings draft to the Host, then summarize the rows it now covers. */
-      async function saveSettings() {
-        const settings = store.get().settings
-        if (!settings || !settings.open || settings.saving || settings.testing) return
-        if (store.get().config && store.get().config.unavailable === true) return
-        store.set({ ...store.get(), settings: { ...settings, saving: true, message: undefined } })
-        try {
-          const response = await hostFetch(CONFIG_ROUTE, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(settings.draft || {}),
-            signal: AbortSignal.timeout(20000),
-          })
-          const payload = await response.json().catch(() => undefined)
-          if (!response.ok || !payload || payload.ok !== true) {
-            throw new Error(payload && payload.message ? payload.message : `HTTP ${response.status}`)
-          }
-          store.set({
-            ...store.get(),
-            config: payload,
-            settings: { open: false },
-            rows: store.get().rows.map(row => row.candidate ? { ...row, summary: undefined } : row),
-          })
-          await runSummaries()
-        } catch (error) {
-          const current = store.get().settings
-          store.set({
-            ...store.get(),
-            settings: { ...current, saving: false, message: t('settingsFailed', { reason: messageOf(error) }) },
-          })
-        }
-      }
-
-      /** Remove the stored API key through the Host, then refresh the panel's key state. */
-      async function clearKey() {
-        const settings = store.get().settings
-        if (!settings || !settings.open || settings.saving || settings.testing) return
-        if (store.get().config && store.get().config.unavailable === true) return
-        store.set({ ...store.get(), settings: { ...settings, saving: true, message: undefined, testResult: undefined } })
-        try {
-          const response = await hostFetch(CONFIG_ROUTE, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ clearKey: true }),
-            signal: AbortSignal.timeout(20000),
-          })
-          const payload = await response.json().catch(() => undefined)
-          if (!response.ok || !payload || payload.ok !== true) {
-            throw new Error(payload && payload.message ? payload.message : `HTTP ${response.status}`)
-          }
-          const current = store.get().settings
-          store.set({
-            ...store.get(),
-            config: payload,
-            settings: {
-              ...current,
-              saving: false,
-              draft: { ...(current.draft || {}), apiKey: '' },
-              testResult: undefined,
-              message: payload.cleared === true
-                ? (payload.hasKey === true
-                  ? t('settingsKeyClearedEnv', { source: sourceLabel(t, payload.keySource) })
-                  : t('settingsKeyCleared'))
-                : t('settingsNoOwnKey', { source: sourceLabel(t, payload.keySource) }),
-            },
-          })
-        } catch (error) {
-          store.set({
-            ...store.get(),
-            settings: { ...store.get().settings, saving: false, message: t('settingsFailed', { reason: messageOf(error) }) },
-          })
-        }
-      }
-
-      /** Test the settings the form is showing against the Host route, without saving them. */
-      async function testSettings() {
-        const settings = store.get().settings
-        if (!settings || !settings.open || settings.testing || settings.saving) return
-        if (store.get().config && store.get().config.unavailable === true) return
-        store.set({ ...store.get(), settings: { ...settings, testing: true, testResult: undefined } })
-        let result
-        try {
-          const response = await hostFetch(TEST_ROUTE, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(settings.draft || {}),
-            signal: AbortSignal.timeout(45000),
-          })
-          const payload = await response.json().catch(() => undefined)
-          result = payload && payload.ok === true
-            ? { ok: true, latencyMs: payload.latencyMs, reply: payload.reply, model: payload.model, keySource: payload.keySource }
-            : { ok: false, message: (payload && payload.message) || `HTTP ${response.status}` }
-        } catch (error) {
-          result = { ok: false, message: messageOf(error) }
-        }
-        const current = store.get().settings
-        store.set({ ...store.get(), settings: { ...current, testing: false, testResult: result } })
-      }
-
-      /** Request summaries for every updatable row, two at a time, unless the feature is off. */
-      async function runSummaries() {
-        const run = ++summaryGeneration
-        const config = store.get().config
-        if (!config || config.unavailable === true || config.enabled !== true) return
-        const rows = store.get().rows.filter(row => row.candidate && row.summary === undefined)
+      /** Request release notes for every row with a candidate, two at a time. */
+      async function runNotes() {
+        const run = ++notesGeneration
+        const rows = store.get().rows.filter(row => row.candidate && row.notes === undefined)
         for (let index = 0; index < rows.length; index += 2) {
-          if (run !== summaryGeneration) return
-          await Promise.all(rows.slice(index, index + 2).map(row => summarizeRow(row, run)))
+          if (run !== notesGeneration) return
+          await Promise.all(rows.slice(index, index + 2).map(row => loadNotes(row, run)))
         }
       }
 
-      /** Ask the Host for one release summary and publish it on the row. */
-      async function summarizeRow(row, run) {
+      /** Ask the Host for one release's notes and publish them verbatim on the row. */
+      async function loadNotes(row, run) {
         const from = row.version
         const to = row.candidate && row.candidate.version
         if (from === undefined || to === undefined) return
-        if (run !== summaryGeneration) return
-        patchRow(row.name, { summary: { phase: 'loading' } })
+        if (run !== notesGeneration) return
+        patchRow(row.name, { notes: { phase: 'loading' } })
         try {
-          const response = await hostFetch(SUMMARY_ROUTE, {
+          const response = await hostFetch(NOTES_ROUTE, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ name: row.name, from, to }),
-            signal: AbortSignal.timeout(120000),
+            signal: AbortSignal.timeout(60000),
           })
           const payload = await response.json().catch(() => undefined)
           const current = store.get().rows.find(item => item.name === row.name)
-          if (run !== summaryGeneration || !current || !current.candidate || current.candidate.version !== to) return
-          if (payload && payload.ok === true && typeof payload.summary === 'string') {
-            patchRow(row.name, { summary: { phase: 'ready', text: payload.summary, source: payload.source } })
+          if (run !== notesGeneration || !current || !current.candidate || current.candidate.version !== to) {
+            if (current && current.notes && current.notes.phase === 'loading') patchRow(row.name, { notes: undefined })
+            return
+          }
+          if (payload && payload.ok === true && typeof payload.text === 'string') {
+            patchRow(row.name, { notes: { phase: 'ready', text: payload.text, source: payload.source } })
           } else if (payload && payload.code === 'no-notes') {
-            patchRow(row.name, { summary: { phase: 'none' } })
-          } else if (payload && payload.code === 'disabled') {
-            patchRow(row.name, { summary: undefined })
+            patchRow(row.name, { notes: { phase: 'none' } })
           } else {
             patchRow(row.name, {
-              summary: { phase: 'failed', reason: (payload && payload.message) || `HTTP ${response.status}` },
+              notes: { phase: 'failed', reason: (payload && payload.message) || `HTTP ${response.status}` },
             })
           }
         } catch (error) {
-          if (run !== summaryGeneration) return
-          patchRow(row.name, { summary: { phase: 'failed', reason: messageOf(error) } })
+          if (run !== notesGeneration) {
+            const current = store.get().rows.find(item => item.name === row.name)
+            if (current && current.notes && current.notes.phase === 'loading') patchRow(row.name, { notes: undefined })
+            return
+          }
+          patchRow(row.name, { notes: { phase: 'failed', reason: messageOf(error) } })
         }
       }
 
-      /** Regenerate one row's summary after a failure, keeping the row's other state. */
-      async function summaryRetry(row) {
-        const config = store.get().config
-        if (!config || config.unavailable === true || config.enabled !== true) {
-          await openSettings()
-          return
-        }
-        const run = ++summaryGeneration
-        patchRow(row.name, { summary: undefined })
-        await summarizeRow(row, run)
+      /** Retry one row's release notes after a failure, keeping the row's other state. */
+      async function notesRetry(row) {
+        patchRow(row.name, { notes: undefined })
+        await loadNotes(row, notesGeneration)
       }
 
       /** The tab's first render reads the list and checks it once. */
       function enter() {
         if (entered) return
         entered = true
-        // The list must not wait for the summary settings; when the settings arrive, a finished check gets its summaries.
         refresh().catch(() => {})
-        loadConfig().then(() => { runSummaries().catch(() => {}) }).catch(() => {})
       }
 
       /** Read the profile list, then ask every registry row for newer versions; `force` bypasses the short cache. */
@@ -1827,7 +1451,7 @@ window.__ModuleLoader__.load({
       return {
         enter, reenter, refresh, check, updateAll, retry, progress, toggle, selectAll,
         exportSelected, prepareImport, startImport, retryImport, cancelImport, closeImport,
-        openSettings, closeSettings, updateDraft, saveSettings, loadConfig, summaryRetry, testSettings, clearKey,
+        notesRetry,
       }
     }
 

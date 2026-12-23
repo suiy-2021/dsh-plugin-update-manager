@@ -83,7 +83,7 @@ const baseRows = () => [
 function render(harness, state) {
   harness.store.set({
     ...harness.store.get(),
-    phase: 'ready', rows: baseRows(), selection: {}, running: null, settings: { open: false },
+    phase: 'ready', rows: baseRows(), selection: {}, running: null,
     exporting: false, importOp: undefined,
     ...state,
   })
@@ -103,9 +103,10 @@ test('client registers the updates tab and renders export/import controls', () =
   const harness = createHarness()
   assert.deepEqual(harness.reg.id, 'updates')
   const readyButtons = buttonsOf(render(harness, {}))
-  for (const label of ['exportSelected', 'importButton', 'updateSelected', 'updateAll', 'settings']) {
+  for (const label of ['exportSelected', 'importButton', 'updateSelected', 'updateAll']) {
     assert.ok(readyButtons.includes(label), `missing ${label}`)
   }
+  assert.equal(readyButtons.includes('settings'), false)
   const previewButtons = buttonsOf(render(harness, { importOp: preview }))
   assert.ok(previewButtons.includes('importStart'))
   assert.ok(previewButtons.includes('importCancel'))
@@ -130,6 +131,126 @@ test('client registers the updates tab and renders export/import controls', () =
   assert.ok(doneButtons.includes('importClose'))
   assert.match(textOf(done), /importDone/u)
   assert.match(textOf(done), /importItemViaFallback/u)
+})
+
+test('client renders raw release notes, their source, and a retry action', () => {
+  const harness = createHarness()
+  const ready = render(harness, {
+    rows: [{
+      name: 'demo-a', version: '1.0.0', candidate: { version: '1.1.0' }, check: { state: 'ok' },
+      notes: { phase: 'ready', text: '## 1.1.0\n- direct note text', source: 'github-release' },
+    }],
+  })
+  const readyText = textOf(ready)
+  assert.match(readyText, /## 1\.1\.0\n- direct note text/u)
+  assert.match(readyText, /notesSource/u)
+  const failed = render(harness, {
+    rows: [{
+      name: 'demo-a', version: '1.0.0', candidate: { version: '1.1.0' }, check: { state: 'ok' },
+      notes: { phase: 'failed', reason: 'network down' },
+    }],
+  })
+  assert.ok(buttonsOf(failed).includes('notesRetry'))
+  assert.match(textOf(failed), /notesFailed/u)
+  const none = render(harness, {
+    rows: [{
+      name: 'demo-a', version: '1.0.0', candidate: { version: '1.1.0' }, check: { state: 'ok' },
+      notes: { phase: 'none' },
+    }],
+  })
+  assert.match(textOf(none), /notesNone/u)
+})
+
+test('retrying one row does not cancel notes still loading on another row', async () => {
+  const originalFetch = globalThis.fetch
+  const originalDocument = globalThis.document
+  globalThis.document = { baseURI: 'http://dsh.test/' }
+  const pending = new Map()
+  const calls = []
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body)
+    calls.push(body.name)
+    if (body.name === 'demo-b') {
+      return await new Promise(resolve => { pending.set('demo-b', resolve) })
+    }
+    if (body.name === 'demo-a' && calls.filter(name => name === 'demo-a').length === 1) {
+      return new Response(JSON.stringify({ ok: false, message: 'rate limited' }), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      })
+    }
+    return new Response(JSON.stringify({ ok: true, text: `## notes for ${body.name}`, source: 'github-release' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+  }
+  const remote = {
+    $on: () => () => {},
+    pluginManager: {
+      listBundles: async () => ({
+        ok: true,
+        value: [
+          { name: 'demo-a', installed: true, official: false, availability: 'profile', version: '1.0.0' },
+          { name: 'demo-b', installed: true, official: false, availability: 'profile', version: '1.0.0' },
+        ],
+      }),
+      listVersions: async () => ({
+        ok: true,
+        value: { status: 'listed', versions: [{ version: '1.1.0', bundle: true, tags: [] }] },
+      }),
+    },
+    pluginInventory: { list: async () => ({ ok: true, value: { managementAvailable: true } }) },
+  }
+  const harness = createHarness(remote)
+  try {
+    await harness.actions.refresh(true)
+    for (let index = 0; index < 50 && calls.length < 2; index += 1) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.deepEqual([...calls].sort(), ['demo-a', 'demo-b'])
+    for (let index = 0; index < 50 && harness.store.get().rows.find(row => row.name === 'demo-a').notes?.phase !== 'failed'; index += 1) await new Promise(resolve => setTimeout(resolve, 5))
+    const rowA = harness.store.get().rows.find(row => row.name === 'demo-a')
+    assert.equal(rowA.notes.phase, 'failed')
+    await harness.actions.notesRetry(rowA)
+    const resolveB = pending.get('demo-b')
+    assert.ok(resolveB, 'demo-b request should still be pending')
+    resolveB(new Response(JSON.stringify({ ok: true, text: '## notes for demo-b', source: 'github-release' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const rows = harness.store.get().rows
+    assert.equal(rows.find(row => row.name === 'demo-a').notes.phase, 'ready')
+    assert.equal(rows.find(row => row.name === 'demo-b').notes.phase, 'ready')
+    assert.equal(rows.find(row => row.name === 'demo-b').notes.text, '## notes for demo-b')
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalDocument === undefined) delete globalThis.document
+    else globalThis.document = originalDocument
+  }
+})
+
+test('client fetches notes from the notes route and stores the raw text', async () => {
+  const harness = createHarness()
+  const requests = []
+  const originalFetch = globalThis.fetch
+  const originalDocument = globalThis.document
+  globalThis.document = { baseURI: 'http://dsh.test/' }
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), body: init && init.body })
+    return new Response(JSON.stringify({ ok: true, text: '## 1.1.0\n- fetched note', source: 'readme-changelog' }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    })
+  }
+  try {
+    render(harness, {})
+    const row = harness.store.get().rows.find(item => item.name === 'demo-a')
+    await harness.actions.notesRetry(row)
+    assert.equal(requests.length, 1)
+    assert.match(requests[0].url, /\/api\/plugin-update-manager\/notes$/u)
+    assert.deepEqual(JSON.parse(requests[0].body), { name: 'demo-a', from: '1.0.0', to: '1.1.0' })
+    const updated = harness.store.get().rows.find(item => item.name === 'demo-a')
+    assert.deepEqual(updated.notes, { phase: 'ready', text: '## 1.1.0\n- fetched note', source: 'readme-changelog' })
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalDocument === undefined) delete globalThis.document
+    else globalThis.document = originalDocument
+  }
 })
 
 test('select all covers non-updatable rows as well', () => {
