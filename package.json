@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-update-manager",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Check, update, export, and import plugins in the current dsh profile, with release notes fetched and shown directly",
   "keywords": [
